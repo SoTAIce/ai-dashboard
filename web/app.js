@@ -98,9 +98,9 @@ const vh = () => window.innerHeight;
 function avatarFor(source) {
   const fx = THEMES[settings.theme]?.fx || '';
   const name = source === 'claude' ? 'claude' : 'agy';
-  if (fx === 'farm') return `themes/farm/${name}.png`;
-  if (fx === 'cyber') return `themes/cyber/${name}.png`;
-  return `avatars/${name}.png`;
+  if (fx === 'farm') return `themes/farm/${name}.png?v=2`;
+  if (fx === 'cyber') return `themes/cyber/${name}.png?v=2`;
+  return `avatars/${name}.png?v=2`;
 }
 
 // ===== 组件 =====
