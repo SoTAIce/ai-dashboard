@@ -125,7 +125,7 @@ function fmt(n) {
   if (n >= 1e3) return (n / 1e3).toFixed(n >= 1e4 ? 0 : 1) + 'K';
   return String(Math.round(n));
 }
-const hhmm = t => new Date(t).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
+const hhmm = t => new Date(t).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hour12: false });
 const mmdd = t => { const d = new Date(t); return `${d.getMonth() + 1}/${d.getDate()}`; };
 function ago(t) {
   if (!t) return '从未';
@@ -242,7 +242,7 @@ function wireChart(el) {
   el.addEventListener('pointerleave', clear);
 }
 const hourLabel = (t, short) => short ? `${new Date(t).getHours()}时` : `${hhmm(t)} 起`;
-const dayLabel = (t, short) => short ? mmdd(t) : new Date(t).toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'short' });
+const dayLabel = (t, short) => short ? mmdd(t) : new Date(t).toLocaleDateString(undefined, { month: 'long', day: 'numeric', weekday: 'short' });
 
 // ===== 额度 =====
 function makeRow(label, pct, resetText, estimated) {
@@ -600,7 +600,7 @@ function render() {
 function tick() {
   const now = new Date();
   $('#clock').textContent = hhmm(now);
-  $('#date').textContent = now.toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' });
+  $('#date').textContent = now.toLocaleDateString(undefined, { month: 'long', day: 'numeric', weekday: 'long' });
   const h = now.getHours();
   $('#dimmer').classList.toggle('on', settings.dimNight && (h >= 23 || h < 7));
   const ts = now.getTime();
