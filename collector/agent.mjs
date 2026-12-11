@@ -129,6 +129,22 @@ function readTranscriptTail(file, isAgy, limit = 20) {
   } catch { return []; }
 }
 
+function describeTool(name, args) {
+  if (!name) return '';
+  const a = args && typeof args === 'object' ? args : {};
+  const base = p => (typeof p === 'string' ? p.split(/[\\/]/).filter(Boolean).pop() : '');
+  const short = s => String(s || '').replace(/\s+/g, ' ').trim().slice(0, 42);
+  const f = base(a.Path || a.file_path || a.path || a.TargetFile || a.AbsolutePath);
+  const cmd = short(a.CommandLine || a.command);
+  const q = short(a.query || a.Query || a.pattern || a.Pattern);
+  const n = name.toLowerCase();
+  if (n.includes('edit') || n.includes('write') || n.includes('replace')) return f ? `修改 ${f}` : `编辑文件 (${name})`;
+  if (n.includes('read') || n.includes('view')) return f ? `阅读 ${f}` : `读取文件 (${name})`;
+  if (n.includes('command') || n === 'bash' || n.includes('shell')) return cmd ? `运行 ${cmd}` : `执行命令`;
+  if (n.includes('search') || n.includes('grep') || n.includes('find')) return q ? `搜索 ${q}` : `检索内容`;
+  return f ? `${name} · ${f}` : name;
+}
+
 // ---------- hook ----------
 async function runHook(source) {
   const input = parse(await readStdin());
@@ -139,13 +155,21 @@ async function runHook(source) {
     ? (input.transcriptPath || (sid ? path.join(CFG.agyDir, 'brain', sid, '.system_generated', 'logs', 'transcript.jsonl') : ''))
     : (input.transcript_path || '');
   const messages = tPath ? readTranscriptTail(tPath, isAgy, 20) : undefined;
+  const toolName = input.toolCall?.name || input.tool_name;
+  const toolArgs = input.toolCall?.args || input.tool_input;
+  const rawPrompt = input.lastUserInput || input.prompt || '';
+  const prompt = rawPrompt ? extractUserText(rawPrompt).replace(/\s+/g, ' ').slice(0, 80) : undefined;
+  const lastReply = messages?.slice().reverse().find(m => m.role === 'assistant' && m.text)?.text;
   try {
     await post('/api/event', {
       source: isAgy ? 'gemini' : source,
       event,
       session_id: sid,
       cwd: input.cwd || input.workspacePaths?.[0],
-      tool: input.toolCall?.name || input.tool_name,
+      tool: toolName,
+      action: describeTool(toolName, toolArgs),
+      prompt,
+      reply: lastReply ? lastReply.replace(/\s+/g, ' ').slice(0, 120) : undefined,
       model: input.modelName || input.model,
       message: input.message,
       messages: messages?.length ? messages : undefined,

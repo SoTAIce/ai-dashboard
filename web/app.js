@@ -21,12 +21,59 @@ const STATUS_DEFAULTS = { good: '#0aac23', warning: '#fbb315', critical: '#dc3c3
 const DEFAULTS = {
   theme: 'night', accent: '', scale: 1,
   budgetClaude: '', budgetClaude7d: '', budgetGemini: '', budgetGemini7d: '',
-  usageWin: 'h5', alertSound: true,
+  usageWin: 'h5', alertSound: true, doneSound: true,
   wake: true, autoCycle: false, cycleSec: 20, dimNight: false, range: {},
 };
+// 仅在电脑端通过 #admin 或 ?admin=1 显示设置页；手机端完全隐藏设置页
+const hashParams = new URLSearchParams(location.hash.slice(1));
+const urlParams = new URLSearchParams(location.search);
+const isAdmin = hashParams.has('admin') || urlParams.get('admin') === '1';
+if (hashParams.get('admin')) {
+  localStorage.setItem('aid_admin_token', hashParams.get('admin'));
+}
+let adminToken = localStorage.getItem('aid_admin_token') || '';
 const settings = { ...DEFAULTS, ...JSON.parse(localStorage.getItem('aid_settings') || '{}') };
 settings.range ||= {};
-const saveSettings = () => localStorage.setItem('aid_settings', JSON.stringify(settings));
+let serverSettingsTs = 0, syncTimer = null;
+function saveSettings(push = true) {
+  localStorage.setItem('aid_settings', JSON.stringify(settings));
+  if (push && isAdmin && adminToken) {
+    clearTimeout(syncTimer);
+    syncTimer = setTimeout(pushSettingsToServer, 250);
+  }
+}
+async function pushSettingsToServer() {
+  const el = document.getElementById('syncStatus');
+  if (!adminToken) { if (el) el.textContent = '请先输入管理口令（INGEST_TOKEN）以同步到服务器。'; return; }
+  try {
+    const r = await fetch('api/settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify(settings),
+    });
+    if (r.status === 401) { if (el) el.textContent = '管理口令不正确，未同步（请填 .env 里的 INGEST_TOKEN）。'; return; }
+    if (!r.ok) throw new Error(r.status);
+    if (el) el.textContent = '✓ 设置已同步到服务器，手机端 1 秒内自动生效。';
+  } catch {
+    if (el) el.textContent = '同步失败，请检查网络连接。';
+  }
+}
+function applyServerSettings(remote) {
+  if (!remote || typeof remote !== 'object') return;
+  if (remote.updatedAt && remote.updatedAt === serverSettingsTs) return;
+  serverSettingsTs = remote.updatedAt || 1;
+  let changed = false;
+  for (const k of Object.keys(DEFAULTS)) {
+    if (remote[k] !== undefined && settings[k] !== remote[k]) { settings[k] = remote[k]; changed = true; }
+  }
+  if (changed) {
+    localStorage.setItem('aid_settings', JSON.stringify(settings));
+    applyTheme();
+    if (isAdmin) buildSettings();
+    updateWake();
+    tick();
+  }
+}
 
 function applyTheme() {
   const t = THEMES[settings.theme] || THEMES.night;
@@ -91,6 +138,19 @@ function ago(t) {
 function dur(ms) {
   const m = Math.floor(ms / 60000);
   return m < 60 ? `${m} 分钟` : `${Math.floor(m / 60)} 小时 ${m % 60} 分`;
+}
+function durClock(ms) {
+  const sec = Math.max(0, Math.floor(ms / 1000));
+  const m = Math.floor(sec / 60), s = sec % 60;
+  if (m >= 60) return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+function resetCountdown(ms) {
+  if (!ms) return '';
+  const diff = ms - Date.now();
+  if (diff <= 0) return '即将重置';
+  const m = Math.ceil(diff / 60000);
+  return m < 60 ? `${m}分后重置` : `${Math.floor(m / 60)}h${m % 60 ? (m % 60) + 'm' : ''}后重置`;
 }
 const toMs = v => (typeof v === 'number' ? (v < 1e12 ? v * 1000 : v) : Date.parse(v) || null);
 const NAMES = { claude: 'Claude', gemini: 'Antigravity' };
@@ -220,23 +280,31 @@ let state = {};
 function renderOverviewProvider(source) {
   const { u, h5, d7, color } = quota(source);
   const el = document.getElementById(source === 'claude' ? 'ovClaude' : 'ovGemini');
-  const busy = activeSessions().some(s => s.source === source);
+  const mySess = visibleSessions().find(s => s.source === source);
+  const stKey = mySess?.status || '';
+  const avCls = stKey === 'running' ? 'busy' : stKey === 'attention' ? 'attention' : stKey === 'done' ? 'done' : '';
+  const statusText = stKey === 'attention' ? '⚠ 需确认' : stKey === 'running' ? '工作中' : stKey === 'done' ? '✓ 刚完成' : '空闲';
+  const rl = state.limits?.[source]?.rate_limits;
+  const reset5 = resetCountdown(toMs(rl?.five_hour?.resets_at) || (source === 'claude' ? u?.block?.end : null));
   const chips = [
-    h5 ? `<span class="q-chip" style="--c:${color}">5h 剩 ${h5.left}%</span>` : '',
+    h5 ? `<span class="q-chip" style="--c:${color}">5h 剩 ${h5.left}%${reset5 ? ' · ' + reset5 : ''}</span>` : '',
     d7 ? `<span class="q-chip" style="--c:${color}">7d 剩 ${d7.left}%</span>` : '',
   ].filter(Boolean).join('');
+  const footHtml = (h5 || d7)
+    ? `<div class="kv"><div class="v">${u?.windows?.today?.msgs ?? '—'}</div><div class="k">今日对话</div></div>
+       <div class="kv"><div class="v">${u?.windows?.h5?.msgs ?? '—'}</div><div class="k">近 5h 轮次</div></div>`
+    : `<div class="kv"><div class="v">${u?.windows?.today?.msgs ?? '—'}</div><div class="k">今日轮次</div></div>
+       <div class="kv"><div class="v">${u?.windows?.h5?.msgs ?? '—'}</div><div class="k">近 5h 活跃</div></div>`;
   el.style.setProperty('--c', color);
   el.innerHTML = `<div class="head"><i class="swatch" style="background:${color}"></i><span class="name">${NAMES[source]}</span>
-      <span class="sub">${busy ? '工作中' : (u ? ago(u.updatedAt) : '暂无数据')}</span></div>
+      <span class="sub">${statusText}</span></div>
     <div class="avatar-stage">
-      <div class="avatar-frame ${busy ? 'busy' : ''}" style="--c:${color}">
+      <div class="avatar-frame ${avCls}" style="--c:${color}">
         <img src="${avatarFor(source)}" alt="${NAMES[source]}">
       </div>
     </div>
-    ${chips ? `<div class="ov-quota-row">${chips}</div>` : (u?.models?.[0] ? `<div class="muted small" style="margin-bottom:4px">${esc(u.models[0].model)}</div>` : '')}
-    <div class="foot">
-      <div class="kv"><div class="v">${fmt(u?.windows?.h5?.tokens)}</div><div class="k">近 5 小时</div></div>
-      <div class="kv"><div class="v">${fmt(u?.windows?.d7?.tokens)}</div><div class="k">近 7 天</div></div></div>`;
+    ${chips ? `<div class="ov-quota-row">${chips}</div>` : (reset5 ? `<div class="muted small" style="margin-bottom:4px">${esc(reset5)}</div>` : '')}
+    <div class="foot">${footHtml}</div>`;
 }
 
 function renderUsageProvider(source) {
@@ -247,7 +315,7 @@ function renderUsageProvider(source) {
   el.style.setProperty('--c', color);
   if (!u) {
     el.innerHTML = `<div class="empty-state"><div><div class="eyebrow">${NAMES[source]}</div>
-      还没有收到用量数据<br><span class="small">在电脑上运行 <code>node agent.mjs test</code> 试试</span></div></div>`;
+      还没有收到用量数据</div></div>`;
     return;
   }
   const w = u.windows;
@@ -256,15 +324,15 @@ function renderUsageProvider(source) {
   if (row) {
     gauge = `${ring(row.pct, color, size, win === 'd7' ? '7天已用' : '5h已用')}
       <div class="us-num-wrap">
-        <div class="bignum" style="font-size:1.9em">${fmt(win === 'd7' ? w.d7.tokens : (source === 'claude' && u.block ? u.block.tokens : w.h5.tokens))}</div>
+        <div class="bignum" style="font-size:1.75em">剩 ${row.left}%</div>
         <div class="muted small" style="margin-top:4px">${esc(row.right)} ${flagFor(row.pct)}</div>
       </div>`;
   } else {
-    const val = win === 'd7' ? w.d7.tokens : (source === 'claude' && u.block ? u.block.tokens : w.h5.tokens);
-    const cap = win === 'd7' ? '近 7 天实际 tokens' : (source === 'claude' && u.block ? `5 小时窗口 · ${hhmm(u.block.end)} 重置` : '近 5 小时实际 tokens');
+    const msgs = win === 'd7' ? w.d7.msgs : w.h5.msgs;
+    const toks = win === 'd7' ? w.d7.tokens : (source === 'claude' && u.block ? u.block.tokens : w.h5.tokens);
     gauge = `<div class="us-num-wrap">
-      <div class="bignum" style="font-size:clamp(1.8rem, 7vh, 2.8rem)">${fmt(val)}</div>
-      <div class="muted small" style="margin-top:4px">${esc(cap)}</div>
+      <div class="bignum" style="font-size:clamp(1.7rem, 6.5vh, 2.5rem)">${msgs} <small>轮</small></div>
+      <div class="muted small" style="margin-top:4px">${win === 'd7' ? '近 7 天' : '近 5 小时'} · ${fmt(toks)} tokens</div>
     </div>`;
   }
   const chart = win === 'd7'
@@ -275,14 +343,14 @@ function renderUsageProvider(source) {
       <div class="us-av" style="--c:${color}"><img src="${avatarFor(source)}" alt="${NAMES[source]}"></div>
       <div style="min-width:0;flex:1">
         <div class="name">${NAMES[source]}</div>
-        <div class="muted small">${u.models?.[0] ? esc(u.models[0].model) + ' · ' : ''}${ago(u.updatedAt)}</div>
+        <div class="muted small">${u.models?.[0] ? esc(u.models[0].model) : '暂无模型记录'}</div>
       </div>
     </div>
     <div class="us-main">${gauge}</div>
     <div class="us-sub-stats">
+      <div class="kv"><div class="v">${w.today.msgs} 轮</div><div class="k">今日对话</div></div>
       <div class="kv"><div class="v">${fmt(w.h5.tokens)}</div><div class="k">近 5 小时</div></div>
       <div class="kv"><div class="v">${fmt(w.d7.tokens)}</div><div class="k">近 7 天</div></div>
-      <div class="kv"><div class="v">${fmt(w.today.cacheRead)}</div><div class="k">今日缓存</div></div>
     </div>
     <div class="us-chart-wrap">${chart}</div>`;
 }
@@ -294,10 +362,10 @@ function renderUsagePage() {
 }
 $('#usageWin')?.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
-  settings.usageWin = b.dataset.w; saveSettings(); render();
+  settings.usageWin = b.dataset.w; saveSettings(true); render();
 });
-$('#ovClaude')?.addEventListener('click', () => goTo(1));
-$('#ovGemini')?.addEventListener('click', () => goTo(1));
+$('#ovClaude')?.addEventListener('click', () => goTo(2));
+$('#ovGemini')?.addEventListener('click', () => goTo(2));
 
 const STATUS = {
   attention: { icon: '⚠', label: '需要你处理', order: 0, c: 'var(--warning)' },
@@ -323,32 +391,81 @@ function sortedSessions() {
 function activeSessions() {
   return sortedSessions().filter(s => ['attention', 'running'].includes(s.status));
 }
+function visibleSessions() {
+  const now = Date.now();
+  return sortedSessions().filter(s =>
+    s.status === 'attention' || s.status === 'running' ||
+    (s.status === 'done' && (now - (s.doneAt || s.updatedAt)) <= 60_000)
+  );
+}
+
+const chimedDone = new Map();
+function playDoneTone() {
+  if (!settings.doneSound) return;
+  try {
+    audioCtx ||= new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    const now = audioCtx.currentTime;
+    const osc = audioCtx.createOscillator(), gain = audioCtx.createGain();
+    osc.type = 'sine'; osc.frequency.setValueAtTime(659.25, now);
+    gain.gain.setValueAtTime(.001, now);
+    gain.gain.exponentialRampToValueAtTime(.1, now + .02);
+    gain.gain.exponentialRampToValueAtTime(.001, now + .24);
+    osc.connect(gain); gain.connect(audioCtx.destination);
+    osc.start(now); osc.stop(now + .26);
+  } catch {}
+}
 
 function renderSessions() {
-  const active = activeSessions();
-  $('#sessions').innerHTML = active.length ? active.map(s => {
+  const list = visibleSessions();
+  const now = Date.now();
+  for (const s of list) {
+    if (s.status === 'done' && (s.turnDurationMs || 0) >= 15_000 && chimedDone.get(s.key) !== (s.doneAt || s.updatedAt)) {
+      chimedDone.set(s.key, s.doneAt || s.updatedAt);
+      playDoneTone();
+    }
+  }
+  $('#sessions').innerHTML = list.length ? list.map(s => {
     const st = STATUS[s.status] || STATUS.running;
-    const bits = [];
-    if (s.status === 'running' && s.tool) bits.push(`正在用 ${esc(s.tool)}`);
-    if (s.status === 'running' && s.turnStartedAt) bits.push(`已 ${dur(Date.now() - s.turnStartedAt)}`);
-    if (s.model) bits.push(esc(s.model));
-    if (s.contextPct != null) bits.push(`上下文 ${Math.round(s.contextPct)}%`);
-    bits.push(ago(s.updatedAt));
-    return `<div class="card session" data-key="${esc(s.key)}" style="--c:${st.c}"><div class="top"><i class="swatch" style="background:${srcColor(s.source)}"></i>
-      <span class="proj">${esc(s.project || s.id)}</span><span class="pill ${esc(s.status)}">${st.icon} ${st.label}</span></div>
-      ${s.status === 'attention' && s.note ? `<div class="note">${esc(s.note)}</div>` : ''}
-      <div class="meta">${bits.join(' · ')}</div><div class="meta">${esc(s.device || '')}</div></div>`;
-  }).join('') : '<div class="blank">当前没有进行中的任务<br><span class="small">只显示正在运行或需要你处理的会话</span></div>';
+    const stalled = s.status === 'running' && (now - s.updatedAt) > 120_000;
+    const timerHtml = s.status === 'running' && s.turnStartedAt
+      ? `<span class="timer" data-since="${s.turnStartedAt}">${durClock(now - s.turnStartedAt)}</span>`
+      : (s.status === 'done' && s.turnDurationMs ? `<span class="timer">用时 ${durClock(s.turnDurationMs)}</span>` : '');
+    let bodyBox = '';
+    if (s.status === 'attention') {
+      bodyBox = `<div class="note">⚠ ${esc(s.note || '正在等待你的确认或输入')}</div>`;
+    } else if (s.status === 'done') {
+      bodyBox = `<div class="action done-box">✓ 本轮已完成${s.reply ? ' · ' + esc(s.reply) : '，可以回电脑验收了'}</div>`;
+    } else if (stalled) {
+      bodyBox = `<div class="action stalled">⏳ 已超过 2 分钟无新动作，可能卡住或等你操作</div>`;
+    } else {
+      bodyBox = `<div class="action">${s.action ? '⚙ ' + esc(s.action) : (s.tool ? '⚙ ' + esc(s.tool) : '💭 思考方案中…')}</div>`;
+    }
+    const ctx = s.contextPct != null
+      ? `<div class="ctx-bar ${s.contextPct >= 80 ? 'warn' : ''}"><span>上下文 ${Math.round(s.contextPct)}%</span>
+          <div class="track"><div class="fill" style="width:${Math.min(100, s.contextPct)}%"></div></div></div>` : '';
+    return `<div class="card session" data-key="${esc(s.key)}" style="--c:${st.c}">
+      <div class="top">
+        <div class="s-av" style="--c:${srcColor(s.source)}"><img src="${avatarFor(s.source)}" alt=""></div>
+        <span class="proj">${esc(s.project || s.id)}</span>
+        ${timerHtml}
+        <span class="pill ${esc(s.status)}">${st.icon} ${st.label}</span>
+      </div>
+      ${s.prompt ? `<div class="prompt">「${esc(s.prompt)}」</div>` : ''}
+      ${bodyBox}
+      ${ctx}
+      <div class="meta"><span>${esc(NAMES[s.source] || '')}${s.model ? ' · ' + esc(s.model) : ''}</span><span class="hint">点击查看对话与思考 ›</span></div>
+    </div>`;
+  }).join('') : '<div class="blank">当前空闲<br><span class="small">Claude Code 或 Antigravity 开始工作后会实时出现在这里</span></div>';
 
-  $('#feed').innerHTML = (state.feed || []).slice(0, 15).map(f =>
-    `<li><time>${hhmm(f.t)}</time><i class="swatch" style="background:${srcColor(f.source)}"></i>
-      <span>${esc(f.project || NAMES[f.source] || '')} · ${esc(EVENT_LABEL[f.event] || f.event)}${f.tool ? ' ' + esc(f.tool) : ''}</span></li>`).join('')
-    || '<li class="muted">暂无</li>';
-
-  $('#ovSessions').innerHTML = active.slice(0, 3).map(s => {
+  $('#ovSessions').innerHTML = list.slice(0, 2).map(s => {
     const st = STATUS[s.status];
+    const right = s.status === 'running' && s.turnStartedAt
+      ? `<span class="s timer" data-since="${s.turnStartedAt}">${durClock(now - s.turnStartedAt)}</span>`
+      : `<span class="s">${s.status === 'done' ? '刚完成' : ago(s.updatedAt)}</span>`;
+    const sub = s.status === 'done' ? (s.project || s.id) : (s.action || s.prompt || s.project || s.id);
     return `<div class="ov-sess" data-key="${esc(s.key)}"><span class="pill ${s.status}" style="margin:0">${st.icon} ${st.label}</span>
-      <span class="p">${esc(s.project || s.id)}</span><span class="s">${s.status === 'running' && s.tool ? esc(s.tool) : ago(s.updatedAt)}</span></div>`;
+      <span class="p">${esc(sub)}</span>${right}</div>`;
   }).join('') || '<div class="muted small">当前空闲</div>';
   if (detailKey) maybeRefreshDetail();
   checkAttentionAlert();
@@ -464,8 +581,10 @@ document.addEventListener('click', e => {
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && detailKey) closeDetail(); });
 
 function renderSettingsInfo() {
+  const el = $('#devices');
+  if (!el) return;
   const d = Object.entries(state.devices || {}).map(([k, t]) => `${esc(k)}（${ago(t)}）`).join('，');
-  $('#devices').innerHTML = d ? `已连接的电脑：${d}` : '还没有电脑推送过数据。';
+  el.innerHTML = d ? `已连接的电脑：${d}` : '还没有电脑推送过数据。';
 }
 
 function render() {
@@ -484,8 +603,13 @@ function tick() {
   $('#date').textContent = now.toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' });
   const h = now.getHours();
   $('#dimmer').classList.toggle('on', settings.dimNight && (h >= 23 || h < 7));
+  const ts = now.getTime();
+  document.querySelectorAll('.timer[data-since]').forEach(el => {
+    el.textContent = durClock(ts - Number(el.dataset.since));
+  });
 }
 
+if (!isAdmin) document.getElementById('pgSettings')?.remove();
 const pager = $('#pager');
 const pages = [...document.querySelectorAll('.page')];
 let current = 0;
@@ -522,7 +646,8 @@ setInterval(() => {
   const every = Math.max(5, Number(settings.cycleSec) || 20) * 1000;
   if (!settings.autoCycle || detailKey || alertSession || Date.now() - lastTouch < 60000 || Date.now() - lastCycle < every) return;
   lastCycle = Date.now();
-  goTo((current + 1) % (pages.length - 1)); // 自动翻页不经过「设置」页
+  const cycleCount = isAdmin ? pages.length - 1 : pages.length;
+  goTo((current + 1) % cycleCount); // 自动翻页不经过「设置」页
 }, 1000);
 
 // 在安卓 App（android/）里运行时，由原生代码负责常亮、全屏和服务器地址
@@ -546,32 +671,39 @@ async function goLandscape() {
   } catch { /* 部分浏览器只在全屏或安装为应用后允许锁定方向 */ }
 }
 
-// ===== 设置页 =====
+// ===== 设置页（仅电脑端 #admin） =====
 function buildSettings() {
+  if (!isAdmin || !$('#themes')) return;
   $('#themes').innerHTML = Object.entries(THEMES).map(([k, t]) =>
     `<button class="theme-btn ${k === settings.theme ? 'on' : ''} ${t.fx ? 'fx-' + t.fx : ''}" data-k="${k}" style="background-color:${t.bg};color:${t.text}">${t.name}${t.fx ? ' <span class="fx-tag">特效</span>' : ''}
       <div class="chips"><i style="background:${t.card};border:1px solid ${t.border}"></i><i style="background:${t.accent}"></i><i style="background:${(t.series || SERIES[t.mode]).gemini}"></i></div></button>`).join('');
   $('#themes').onclick = e => {
     const b = e.target.closest('.theme-btn'); if (!b) return;
-    settings.theme = b.dataset.k; settings.accent = ''; saveSettings(); applyTheme(); buildSettings(); render();
+    settings.theme = b.dataset.k; settings.accent = ''; saveSettings(true); applyTheme(); buildSettings(); render();
   };
   const t = THEMES[settings.theme] || THEMES.night;
   $('#accent').value = settings.accent || t.accent;
-  $('#accent').oninput = e => { settings.accent = e.target.value; saveSettings(); applyTheme(); };
-  $('#accentReset').onclick = () => { settings.accent = ''; saveSettings(); applyTheme(); buildSettings(); };
+  $('#accent').oninput = e => { settings.accent = e.target.value; saveSettings(true); applyTheme(); };
+  $('#accentReset').onclick = () => { settings.accent = ''; saveSettings(true); applyTheme(); buildSettings(); };
   $('#scale').value = settings.scale;
-  $('#scale').oninput = e => { settings.scale = Number(e.target.value); saveSettings(); applyTheme(); };
+  $('#scale').oninput = e => { settings.scale = Number(e.target.value); saveSettings(true); applyTheme(); };
+  $('#adminToken').value = adminToken;
+  $('#saveAdminToken').onclick = () => {
+    adminToken = $('#adminToken').value.trim();
+    localStorage.setItem('aid_admin_token', adminToken);
+    pushSettingsToServer();
+  };
   for (const id of ['budgetClaude', 'budgetClaude7d', 'budgetGemini', 'budgetGemini7d', 'cycleSec']) {
     $('#' + id).value = settings[id];
-    $('#' + id).onchange = e => { settings[id] = e.target.value; saveSettings(); render(); };
+    $('#' + id).onchange = e => { settings[id] = e.target.value; saveSettings(true); render(); };
   }
-  for (const id of ['wake', 'alertSound', 'autoCycle', 'dimNight']) {
+  for (const id of ['wake', 'alertSound', 'doneSound', 'autoCycle', 'dimNight']) {
     $('#' + id).checked = !!settings[id];
-    $('#' + id).onchange = e => { settings[id] = e.target.checked; saveSettings(); updateWake(); tick(); };
+    $('#' + id).onchange = e => { settings[id] = e.target.checked; saveSettings(true); updateWake(); tick(); };
   }
 }
-$('#logout').onclick = () => { localStorage.removeItem('aid_token'); location.reload(); };
-$('#fullscreen').onclick = goLandscape;
+$('#logout')?.addEventListener('click', () => { localStorage.removeItem('aid_token'); location.reload(); });
+$('#fullscreen')?.addEventListener('click', goLandscape);
 if (NATIVE) {
   $('#fullscreen').closest('label').hidden = true; // App 本身就是全屏横屏
   $('#changeServer').hidden = false;
@@ -579,8 +711,11 @@ if (NATIVE) {
 }
 
 // ===== 数据连接 =====
-const tokenFromHash = new URLSearchParams(location.hash.slice(1)).get('token');
-if (tokenFromHash) { localStorage.setItem('aid_token', tokenFromHash); history.replaceState(null, '', location.pathname); }
+const tokenFromHash = hashParams.get('token');
+if (tokenFromHash || hashParams.has('admin')) {
+  if (tokenFromHash) localStorage.setItem('aid_token', tokenFromHash);
+  history.replaceState(null, '', location.pathname + (isAdmin ? '#admin' : ''));
+}
 let token = localStorage.getItem('aid_token');
 
 function setConn(kind, text) { $('#conn').className = 'conn ' + kind; $('#conn').title = text; }
@@ -592,6 +727,7 @@ function connect() {
   es = new EventSource(`api/stream?token=${encodeURIComponent(token)}`);
   es.addEventListener('state', e => {
     state = JSON.parse(e.data);
+    applyServerSettings(state.settings);
     setConn('ok', '实时连接');
     render();
   });
@@ -625,7 +761,7 @@ document.addEventListener('pointerdown', () => {
   if (matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches) screen.orientation?.lock?.('landscape').catch(() => {});
 }, { once: true });
 requestAnimationFrame(() => {
-  const saved = Number(localStorage.getItem('aid_page') || 0);
+  const saved = Math.min(pages.length - 1, Number(localStorage.getItem('aid_page') || 0));
   pager.scrollTo({ left: saved * pager.clientWidth });
   onScroll();
 });

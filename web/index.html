@@ -18,7 +18,7 @@
 </nav>
 
 <main class="pager" id="pager">
-  <!-- 1 总览（时钟 + 专属形象与实际用量） -->
+  <!-- 1 总览（桌面摆件：时钟 + 专属形象与核心状态） -->
   <section class="page overview" data-title="总览">
     <div class="ov-time">
       <div class="clock" id="clock">--:--</div>
@@ -29,10 +29,18 @@
     <div class="card ov-provider" id="ovGemini"></div>
   </section>
 
-  <!-- 2 用量（唯一 Token 用量统计页，支持 5h / 7d 切换） -->
-  <section class="page usage-page" data-title="用量">
+  <!-- 2 任务进度（专注当前在做什么，去掉刷屏流水账） -->
+  <section class="page progress" data-title="任务">
+    <div class="sessions-wrap">
+      <div class="eyebrow">当前任务</div>
+      <div id="sessions" class="sessions"></div>
+    </div>
+  </section>
+
+  <!-- 3 统计复盘（唯一用量与趋势图页，支持 5h / 7d 切换） -->
+  <section class="page usage-page" data-title="统计">
     <div class="usage-bar">
-      <span class="eyebrow" style="margin:0">Token 用量统计</span>
+      <span class="eyebrow" style="margin:0">用量复盘</span>
       <div class="seg" id="usageWin">
         <button data-w="h5">5 小时</button>
         <button data-w="d7">7 天</button>
@@ -44,30 +52,24 @@
     </div>
   </section>
 
-  <!-- 3 进度 -->
-  <section class="page progress" data-title="进度">
-    <div class="sessions-wrap">
-      <div class="eyebrow">会话进度</div>
-      <div id="sessions" class="sessions"></div>
-    </div>
-    <div class="card feed-card">
-      <div class="eyebrow">最近动态</div>
-      <ol class="feed" id="feed"></ol>
-    </div>
-  </section>
-
-  <!-- 5 设置 -->
-  <section class="page settings" data-title="设置">
+  <!-- 4 设置（仅电脑端 #admin 显示，修改自动同步服务器与手机） -->
+  <section class="page settings" data-title="设置" id="pgSettings">
     <div class="card">
-      <div class="eyebrow">主题</div>
+      <div class="eyebrow">外观主题（同步到手机）</div>
       <div class="themes" id="themes"></div>
       <label class="row">强调色 <input type="color" id="accent"> <button class="ghost" id="accentReset">恢复默认</button></label>
       <label class="row">字号 <input type="range" id="scale" min="0.85" max="1.3" step="0.05"></label>
     </div>
     <div class="col">
       <div class="card">
+        <div class="eyebrow">电脑端管理同步</div>
+        <p class="muted small" id="syncStatus">输入服务器 INGEST_TOKEN 后，所有修改会自动同步到服务器并实时生效于手机。</p>
+        <label class="row"><span class="lbl">管理口令</span><input type="password" id="adminToken" placeholder="INGEST_TOKEN" class="wide"><button type="button" id="saveAdminToken">保存</button></label>
+        <p class="muted small" id="devices"></p>
+      </div>
+      <div class="card">
         <div class="eyebrow">额度参考值（可选）</div>
-        <p class="muted small">Claude Code 重启并启用本脚本状态栏后会自动显示官方 5h / 7d 百分比；未收到官方值（或 Antigravity）时按此处估算，留空只显示实际 token。</p>
+        <p class="muted small">Claude Code 启用状态栏后会自动显示官方 5h / 7d 剩余%；未收到官方值或 Antigravity 可在此填估算上限。</p>
         <label class="row"><span class="lbl">Claude 5h / 7d</span><input type="number" id="budgetClaude" inputmode="numeric" placeholder="5h 如 5000000" class="mid"><input type="number" id="budgetClaude7d" inputmode="numeric" placeholder="7d 如 50000000" class="mid"></label>
         <label class="row"><span class="lbl">Antigravity 5h / 7d</span><input type="number" id="budgetGemini" inputmode="numeric" placeholder="5h 如 3000000" class="mid"><input type="number" id="budgetGemini7d" inputmode="numeric" placeholder="7d 如 30000000" class="mid"></label>
       </div>
@@ -75,15 +77,10 @@
         <div class="eyebrow">屏幕与提醒</div>
         <label class="row"><input type="checkbox" id="wake"> 保持屏幕常亮</label>
         <label class="row"><input type="checkbox" id="alertSound"> 需要确认时弹窗 + 提示音与震动 <button class="ghost" id="testAlert" type="button">测试提醒</button></label>
+        <label class="row"><input type="checkbox" id="doneSound"> 长任务（≥15秒）完成时轻响一声提醒验收</label>
         <label class="row"><input type="checkbox" id="autoCycle"> 每 <input type="number" id="cycleSec" min="5" max="600" class="short"> 秒自动翻页</label>
         <label class="row"><input type="checkbox" id="dimNight"> 夜间（23:00–7:00）调暗</label>
-        <label class="row"><button class="ghost" id="fullscreen">全屏并锁定横屏</button></label>
-      </div>
-      <div class="card">
-        <div class="eyebrow">连接</div>
-        <p class="muted small" id="devices"></p>
-        <button class="ghost" id="logout">更换查看口令</button>
-        <button class="ghost" id="changeServer" hidden>更换服务器地址</button>
+        <label class="row"><button class="ghost" id="fullscreen">全屏并锁定横屏</button> <button class="ghost" id="logout">更换查看口令</button> <button class="ghost" id="changeServer" hidden>更换服务器地址</button></label>
       </div>
     </div>
   </section>

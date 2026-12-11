@@ -23,6 +23,7 @@ input[type=number], input[type=password] {
 input:focus { border-color: var(--accent); }
 input.short { width: 4.5em; }
 input.mid { width: 8.6em; }
+input.wide { width: 15em; }
 .muted { color: var(--muted); }
 .small { font-size: .85em; }
 .num { font-variant-numeric: tabular-nums; }
@@ -105,6 +106,14 @@ input.mid { width: 8.6em; }
   border-color: var(--c, var(--accent));
   box-shadow: 0 0 24px color-mix(in oklab, var(--c, var(--accent)) 45%, transparent);
 }
+.avatar-frame.done {
+  border-color: var(--good);
+  box-shadow: 0 0 22px color-mix(in oklab, var(--good) 45%, transparent);
+}
+.avatar-frame.attention {
+  border-color: var(--warning);
+  box-shadow: 0 0 24px color-mix(in oklab, var(--warning) 55%, transparent);
+}
 @keyframes av-breathe { 50% { transform: translateY(-4px) scale(1.03); } }
 .ov-quota-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-bottom: 4px; }
 .q-chip {
@@ -179,17 +188,33 @@ input.mid { width: 8.6em; }
 .empty-state { display: grid; place-items: center; text-align: center; color: var(--muted); grid-column: 1 / -1; grid-row: 1 / -1; }
 .empty-state code { color: var(--text); }
 
-/* ---------- 进度 ---------- */
-.progress { grid-template-columns: 1fr minmax(240px, 32%); }
+/* ---------- 进度（专注当前任务，无刷屏流水账） ---------- */
+.progress { grid-template-columns: 1fr; }
 .sessions-wrap { display: flex; flex-direction: column; min-height: 0; }
-.sessions { flex: 1; overflow-y: auto; display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); align-content: start; scrollbar-width: none; }
-.session { padding: 14px 16px; position: relative; overflow: hidden; cursor: pointer; }
-.ov-sess { cursor: pointer; }
-.session::before { content: ""; position: absolute; left: 0; top: 14px; bottom: 14px; width: 3px; border-radius: 0 3px 3px 0; background: var(--c, var(--muted)); }
-.session .top { display: flex; align-items: center; gap: 8px; }
-.session .proj { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.session .meta { font-size: .82em; color: var(--muted); margin-top: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.session .note { font-size: .85em; margin-top: 6px; color: var(--warning-ink, var(--warning)); }
+.sessions { flex: 1; overflow-y: auto; display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); align-content: start; scrollbar-width: none; }
+.session { padding: 16px 18px; position: relative; overflow: hidden; cursor: pointer; display: flex; flex-direction: column; gap: 8px; }
+.session::before { content: ""; position: absolute; left: 0; top: 14px; bottom: 14px; width: 4px; border-radius: 0 3px 3px 0; background: var(--c, var(--muted)); }
+.session .top { display: flex; align-items: center; gap: 10px; }
+.session .s-av { width: 34px; height: 34px; border-radius: 10px; overflow: hidden; flex: none; border: 1.5px solid color-mix(in oklab, var(--c, var(--accent)) 45%, transparent); }
+.session .s-av img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.session .proj { font-weight: 600; font-size: 1.05em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.session .timer { font-size: .84em; font-variant-numeric: tabular-nums; color: var(--muted); flex: none; }
+.session .prompt { font-size: .92em; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.session .action {
+  font-size: .88em; padding: 6px 10px; border-radius: 10px;
+  background: color-mix(in oklab, var(--text) 6%, transparent); color: var(--text);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.session .action.stalled { background: color-mix(in oklab, var(--warning) 16%, transparent); color: var(--warning-ink, var(--warning)); }
+.session .action.done-box { background: color-mix(in oklab, var(--good) 14%, transparent); color: var(--good); }
+.session .meta { font-size: .8em; color: var(--muted); display: flex; align-items: center; gap: 10px; }
+.session .meta .hint { margin-left: auto; opacity: .75; }
+.session .note { font-size: .88em; padding: 6px 10px; border-radius: 10px; background: color-mix(in oklab, var(--warning) 14%, transparent); color: var(--warning-ink, var(--warning)); }
+.ctx-bar { display: flex; align-items: center; gap: 8px; font-size: .78em; color: var(--muted); }
+.ctx-bar .track { flex: 1; height: 5px; border-radius: 3px; background: color-mix(in oklab, var(--text) 10%, transparent); overflow: hidden; }
+.ctx-bar .fill { height: 100%; border-radius: 3px; background: var(--gemini); }
+.ctx-bar.warn { color: var(--warning-ink, var(--warning)); }
+.ctx-bar.warn .fill { background: var(--warning); }
 .pill {
   margin-left: auto; flex: none; display: inline-flex; align-items: center; gap: 5px;
   font-size: .75em; padding: 3px 10px; border-radius: 99px; background: color-mix(in oklab, currentColor 14%, transparent);

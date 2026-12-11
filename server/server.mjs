@@ -19,7 +19,8 @@ const MAX_BODY = 512 * 1024;
 const FEED_MAX = 60;
 const RUNNING_TIMEOUT_MS = 5 * 60 * 1000;   // 5 分钟没动静，运行中自动转空闲
 const ATTENTION_TIMEOUT_MS = 15 * 60 * 1000; // 15 分钟未处理，转空闲
-const DROP_AFTER_MS = 2 * 60 * 60 * 1000;   // 2 小时后移除旧记录
+const DONE_LINGER_MS = 60 * 1000;            // 本轮完成后展示 60 秒轻提醒，再退回空闲
+const DROP_AFTER_MS = 2 * 60 * 60 * 1000;    // 2 小时后移除旧记录
 
 if (!INGEST_TOKEN || !VIEW_TOKEN) {
   console.error('缺少 INGEST_TOKEN 或 VIEW_TOKEN，请先在 server/.env 里设置（见 .env.example）。');
@@ -35,10 +36,11 @@ function loadEnvFile(file) {
 }
 
 // ---------- 状态 ----------
-let state = { sessions: {}, usage: {}, limits: {}, feed: [], devices: {} };
+let state = { sessions: {}, usage: {}, limits: {}, feed: [], devices: {}, settings: {} };
 const transcripts = new Map(); // key -> 最近对话与思考（仅放内存，不落盘）
 try {
   state = { ...state, ...JSON.parse(fs.readFileSync(DATA_FILE, 'utf8')) };
+  state.settings ||= {};
 } catch { /* 首次启动 */ }
 
 let saveTimer = null;
@@ -82,11 +84,30 @@ function applyEvent(e) {
   s.events += 1;
   const wasRunning = s.status === 'running';
   if (STATUS_BY_EVENT[event]) s.status = STATUS_BY_EVENT[event];
-  if (event === 'PreToolUse' || event === 'BeforeTool') s.tool = str(e.tool, 80);
-  else if (event === 'PostToolUse' && source === 'gemini' && e.tool) s.tool = str(e.tool, 80);
-  else if (event === 'PostToolUse' || event === 'AfterTool') s.tool = undefined;
-  if (event === 'Stop' || event === 'AfterAgent' || event === 'UserPromptSubmit' || event === 'BeforeAgent' || event === 'PreInvocation') s.tool = undefined;
-  if (event === 'UserPromptSubmit' || event === 'BeforeAgent' || (event === 'PreInvocation' && !wasRunning)) s.turnStartedAt = now;
+  if (e.prompt) s.prompt = str(e.prompt, 100);
+  if (event === 'PreToolUse' || event === 'BeforeTool') {
+    s.tool = str(e.tool, 80);
+    s.action = str(e.action, 100) || s.tool;
+  } else if (event === 'PostToolUse' && source === 'gemini' && (e.action || e.tool)) {
+    s.tool = str(e.tool, 80);
+    s.action = str(e.action, 100) || s.tool;
+  } else if (event === 'PostToolUse' || event === 'AfterTool' || event === 'PreInvocation') {
+    s.tool = undefined;
+    s.action = '思考方案中…';
+  }
+  if (event === 'UserPromptSubmit' || event === 'BeforeAgent' || (event === 'PreInvocation' && !wasRunning)) {
+    s.turnStartedAt = now;
+    s.doneAt = undefined;
+    s.turnDurationMs = undefined;
+    s.action = '思考方案中…';
+  }
+  if (event === 'Stop' || event === 'AfterAgent') {
+    s.tool = undefined;
+    s.action = undefined;
+    s.doneAt = now;
+    s.turnDurationMs = s.turnStartedAt ? Math.max(0, now - s.turnStartedAt) : 0;
+    if (e.reply) s.reply = str(e.reply, 140);
+  }
   if (event === 'Notification') s.note = str(e.message, 160);
   else if (s.status !== 'attention') s.note = undefined;
   if (e.model) s.model = str(e.model, 80);
@@ -110,12 +131,15 @@ function applyEvent(e) {
 
 function prune() {
   const now = Date.now();
+  let changed = false;
   for (const [k, s] of Object.entries(state.sessions)) {
     const age = now - s.updatedAt;
-    if (s.id === 'connection-test' || age > DROP_AFTER_MS) { delete state.sessions[k]; transcripts.delete(k); }
-    else if (s.status === 'running' && age > RUNNING_TIMEOUT_MS) s.status = 'idle';
-    else if (s.status === 'attention' && age > ATTENTION_TIMEOUT_MS) s.status = 'idle';
+    if (s.id === 'connection-test' || age > DROP_AFTER_MS) { delete state.sessions[k]; transcripts.delete(k); changed = true; }
+    else if (s.status === 'done' && (now - (s.doneAt || s.updatedAt)) > DONE_LINGER_MS) { s.status = 'idle'; changed = true; }
+    else if (s.status === 'running' && age > RUNNING_TIMEOUT_MS) { s.status = 'idle'; changed = true; }
+    else if (s.status === 'attention' && age > ATTENTION_TIMEOUT_MS) { s.status = 'idle'; changed = true; }
   }
+  return changed;
 }
 
 function publicState() {
@@ -134,7 +158,7 @@ function broadcast() {
   }, 300);
 }
 setInterval(() => { for (const res of clients) res.write(': ping\n\n'); }, 25000);
-setInterval(() => { prune(); broadcast(); }, 60000);
+setInterval(() => { if (prune()) broadcast(); }, 15000);
 
 // ---------- HTTP ----------
 function safeEq(a, b) {
@@ -211,6 +235,14 @@ const server = http.createServer(async (req, res) => {
             if (body.model) s.model = str(body.model, 80);
           }
         }
+      } else if (p === '/api/settings') {
+        if (!body || typeof body !== 'object') return send(res, 400, { error: 'bad settings' });
+        const allowed = ['theme', 'accent', 'scale', 'budgetClaude', 'budgetClaude7d', 'budgetGemini', 'budgetGemini7d',
+          'usageWin', 'alertSound', 'doneSound', 'wake', 'autoCycle', 'cycleSec', 'dimNight'];
+        const next = { ...(state.settings || {}) };
+        for (const k of allowed) if (body[k] !== undefined) next[k] = body[k];
+        next.updatedAt = Date.now();
+        state.settings = next;
       } else return send(res, 404, { error: 'not found' });
       persist(); broadcast();
       return send(res, 200, { ok: true });
