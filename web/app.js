@@ -326,10 +326,59 @@ function renderSessions() {
 
   $('#ovSessions').innerHTML = active.slice(0, 3).map(s => {
     const st = STATUS[s.status];
-    return `<div class="ov-sess"><span class="pill ${s.status}" style="margin:0">${st.icon} ${st.label}</span>
+    return `<div class="ov-sess" data-key="${esc(s.key)}"><span class="pill ${s.status}" style="margin:0">${st.icon} ${st.label}</span>
       <span class="p">${esc(s.project || s.id)}</span><span class="s">${s.status === 'running' && s.tool ? esc(s.tool) : ago(s.updatedAt)}</span></div>`;
   }).join('') || '<div class="muted small">当前空闲</div>';
+  if (detailKey) maybeRefreshDetail();
 }
+
+// ===== 会话详情弹窗 =====
+let detailKey = null, detailUpdated = 0;
+async function loadDetail(key, keepScroll = false) {
+  const body = $('#detailBody');
+  const prevBottom = keepScroll && (body.scrollHeight - body.scrollTop - body.clientHeight < 60);
+  const s = state.sessions?.[key];
+  const st = STATUS[s?.status] || STATUS.idle;
+  $('#detailTitle').innerHTML = `<i class="swatch" style="background:${srcColor(s?.source)}"></i>
+    <span>${esc(s?.project || key)}</span><span class="pill ${esc(s?.status || 'idle')}" style="margin-left:4px">${st.icon} ${st.label}</span>
+    <span class="sub">${esc(s?.model || '')}</span>`;
+  if (!keepScroll) body.innerHTML = '<div class="muted small">加载中…</div>';
+  try {
+    const r = await fetch(`api/session?key=${encodeURIComponent(key)}&token=${encodeURIComponent(token)}`);
+    if (!r.ok) throw new Error(r.status);
+    const data = await r.json();
+    if (detailKey !== key) return;
+    detailUpdated = data.session?.updatedAt || Date.now();
+    const msgs = data.messages || [];
+    body.innerHTML = msgs.length ? msgs.map(m => {
+      const head = `<div class="msg-meta"><span>${m.role === 'user' ? '你' : esc(NAMES[s?.source] || 'AI')}</span>
+        ${m.model ? `<span>${esc(m.model)}</span>` : ''}<span>${hhmm(m.t)}</span></div>`;
+      const think = m.thinking ? `<details class="think"><summary>💭 思考过程（点击展开）</summary><pre>${esc(m.thinking)}</pre></details>` : '';
+      const tools = m.tools?.length ? `<div class="msg-tools">${m.tools.map(t => `<span>⚙ ${esc(t)}</span>`).join('')}</div>` : '';
+      const text = m.text ? `<div class="msg-text">${esc(m.text)}</div>` : '';
+      return `<div class="msg ${m.role}">${head}${think}${tools}${text}</div>`;
+    }).join('') : '<div class="blank">暂无对话详情<br><span class="small">下次 AI 触发新动作时会自动同步最近对话与思考过程</span></div>';
+    if (!keepScroll || prevBottom) body.scrollTop = body.scrollHeight;
+  } catch {
+    if (detailKey === key && !keepScroll) body.innerHTML = '<div class="blank">加载失败</div>';
+  }
+}
+function openDetail(key) {
+  detailKey = key; detailUpdated = 0;
+  $('#detail').hidden = false;
+  loadDetail(key, false);
+}
+function closeDetail() { detailKey = null; $('#detail').hidden = true; }
+function maybeRefreshDetail() {
+  const s = state.sessions?.[detailKey];
+  if (s && s.updatedAt !== detailUpdated) loadDetail(detailKey, true);
+}
+document.addEventListener('click', e => {
+  const card = e.target.closest('.session[data-key], .ov-sess[data-key]');
+  if (card) { openDetail(card.dataset.key); return; }
+  if (e.target === $('#detail') || e.target.closest('#detailClose')) closeDetail();
+});
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && detailKey) closeDetail(); });
 
 function renderSettingsInfo() {
   const d = Object.entries(state.devices || {}).map(([k, t]) => `${esc(k)}（${ago(t)}）`).join('，');
@@ -389,7 +438,7 @@ let lastTouch = Date.now(), lastCycle = Date.now();
 ['pointerdown', 'scroll'].forEach(ev => pager.addEventListener(ev, () => { lastTouch = Date.now(); }, { passive: true }));
 setInterval(() => {
   const every = Math.max(5, Number(settings.cycleSec) || 20) * 1000;
-  if (!settings.autoCycle || Date.now() - lastTouch < 60000 || Date.now() - lastCycle < every) return;
+  if (!settings.autoCycle || detailKey || Date.now() - lastTouch < 60000 || Date.now() - lastCycle < every) return;
   lastCycle = Date.now();
   goTo((current + 1) % (pages.length - 1)); // 自动翻页不经过「设置」页
 }, 1000);

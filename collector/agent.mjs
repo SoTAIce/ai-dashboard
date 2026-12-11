@@ -74,21 +74,82 @@ function spawnUsageScan() {
   child.unref();
 }
 
+function extractUserText(raw) {
+  const s = String(raw || '');
+  const m = s.match(/<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/);
+  return (m ? m[1] : s).trim();
+}
+
+function readTranscriptTail(file, isAgy, limit = 20) {
+  try {
+    if (!file || !fs.existsSync(file)) return [];
+    const st = fs.statSync(file);
+    const maxBytes = 256 * 1024;
+    const start = Math.max(0, st.size - maxBytes);
+    const fd = fs.openSync(file, 'r');
+    const buf = Buffer.alloc(st.size - start);
+    fs.readSync(fd, buf, 0, buf.length, start);
+    fs.closeSync(fd);
+    let lines = buf.toString('utf8').split('\n');
+    if (start > 0) lines.shift(); // 跳过可能截断的首行
+    const out = [];
+    for (const line of lines) {
+      if (!line.trim()) continue;
+      const o = parse(line);
+      if (isAgy) {
+        if (o.type === 'USER_INPUT') {
+          const text = extractUserText(o.content).slice(0, 1200);
+          if (text) out.push({ role: 'user', t: Date.parse(o.created_at) || st.mtimeMs, text });
+        } else if (o.type === 'PLANNER_RESPONSE') {
+          const thinking = typeof o.thinking === 'string' ? o.thinking.trim().slice(0, 2000) : '';
+          const text = typeof o.content === 'string' ? o.content.trim().slice(0, 2000) : '';
+          const tools = Array.isArray(o.tool_calls) ? o.tool_calls.map(c => c?.name).filter(Boolean).slice(0, 8) : [];
+          if (thinking || text || tools.length) {
+            out.push({ role: 'assistant', t: Date.parse(o.created_at) || st.mtimeMs, model: o.model, thinking, text, tools });
+          }
+        }
+      } else {
+        if (o.type === 'user' && o.message?.content) {
+          const c = o.message.content;
+          const text = (typeof c === 'string' ? c : Array.isArray(c)
+            ? c.filter(b => b?.type === 'text' && b.text).map(b => b.text).join('\n') : '').trim().slice(0, 1200);
+          if (text) out.push({ role: 'user', t: Date.parse(o.timestamp) || st.mtimeMs, text });
+        } else if (o.type === 'assistant' && Array.isArray(o.message?.content)) {
+          const blocks = o.message.content;
+          const thinking = blocks.filter(b => b?.type === 'thinking' && b.thinking).map(b => b.thinking).join('\n').trim().slice(0, 2000);
+          const text = blocks.filter(b => b?.type === 'text' && b.text).map(b => b.text).join('\n').trim().slice(0, 2000);
+          const tools = blocks.filter(b => b?.type === 'tool_use' && b.name).map(b => b.name).slice(0, 8);
+          if (thinking || text || tools.length) {
+            out.push({ role: 'assistant', t: Date.parse(o.timestamp) || st.mtimeMs, model: o.message.model, thinking, text, tools });
+          }
+        }
+      }
+    }
+    return out.slice(-limit);
+  } catch { return []; }
+}
+
 // ---------- hook ----------
 async function runHook(source) {
   const input = parse(await readStdin());
   const isAgy = source === 'agy';
   const event = input.hookEventName || input.hook_event_name || input.event || 'event';
+  const sid = input.conversationId || input.session_id;
+  const tPath = isAgy
+    ? (input.transcriptPath || (sid ? path.join(CFG.agyDir, 'brain', sid, '.system_generated', 'logs', 'transcript.jsonl') : ''))
+    : (input.transcript_path || '');
+  const messages = tPath ? readTranscriptTail(tPath, isAgy, 20) : undefined;
   try {
     await post('/api/event', {
       source: isAgy ? 'gemini' : source,
       event,
-      session_id: input.conversationId || input.session_id,
+      session_id: sid,
       cwd: input.cwd || input.workspacePaths?.[0],
       tool: input.toolCall?.name || input.tool_name,
       model: input.modelName || input.model,
       message: input.message,
-    }, 1500);
+      messages: messages?.length ? messages : undefined,
+    }, 2000);
   } catch { /* 永远不要因为看板影响正常工作 */ }
   const endOfTurn = ['Stop', 'AfterAgent', 'SessionEnd'].includes(event);
   if (endOfTurn ? !throttled('usage-end', 10_000) : !throttled('usage', 60_000)) spawnUsageScan();

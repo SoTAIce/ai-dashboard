@@ -36,6 +36,7 @@ function loadEnvFile(file) {
 
 // ---------- 状态 ----------
 let state = { sessions: {}, usage: {}, limits: {}, feed: [], devices: {} };
+const transcripts = new Map(); // key -> 最近对话与思考（仅放内存，不落盘）
 try {
   state = { ...state, ...JSON.parse(fs.readFileSync(DATA_FILE, 'utf8')) };
 } catch { /* 首次启动 */ }
@@ -89,6 +90,18 @@ function applyEvent(e) {
   if (event === 'Notification') s.note = str(e.message, 160);
   else if (s.status !== 'attention') s.note = undefined;
   if (e.model) s.model = str(e.model, 80);
+  if (Array.isArray(e.messages) && e.messages.length) {
+    const cleaned = e.messages.slice(-24).map(m => ({
+      role: m?.role === 'user' ? 'user' : 'assistant',
+      t: Number(m?.t) || now,
+      model: str(m?.model, 80),
+      thinking: str(m?.thinking, 2000),
+      text: str(m?.text, 2000),
+      tools: Array.isArray(m?.tools) ? m.tools.slice(0, 8).map(t => str(t, 60)).filter(Boolean) : undefined,
+    }));
+    transcripts.set(key, cleaned);
+    s.msgCount = cleaned.length;
+  }
   state.sessions[key] = s;
 
   state.feed.unshift({ t: now, source, project: s.project, event, tool: str(e.tool, 80) });
@@ -99,7 +112,7 @@ function prune() {
   const now = Date.now();
   for (const [k, s] of Object.entries(state.sessions)) {
     const age = now - s.updatedAt;
-    if (s.id === 'connection-test' || age > DROP_AFTER_MS) delete state.sessions[k];
+    if (s.id === 'connection-test' || age > DROP_AFTER_MS) { delete state.sessions[k]; transcripts.delete(k); }
     else if (s.status === 'running' && age > RUNNING_TIMEOUT_MS) s.status = 'idle';
     else if (s.status === 'attention' && age > ATTENTION_TIMEOUT_MS) s.status = 'idle';
   }
@@ -206,6 +219,12 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/state') {
       if (!safeEq(bearer(req, url), VIEW_TOKEN)) return send(res, 401, { error: 'unauthorized' });
       return send(res, 200, publicState());
+    }
+
+    if (p === '/api/session') {
+      if (!safeEq(bearer(req, url), VIEW_TOKEN)) return send(res, 401, { error: 'unauthorized' });
+      const key = url.searchParams.get('key') || '';
+      return send(res, 200, { session: state.sessions[key] || null, messages: transcripts.get(key) || [] });
     }
 
     if (p === '/api/stream') {

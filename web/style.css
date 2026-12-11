@@ -149,7 +149,8 @@ input.short { width: 4.5em; }
 .progress { grid-template-columns: 1fr minmax(240px, 32%); }
 .sessions-wrap { display: flex; flex-direction: column; min-height: 0; }
 .sessions { flex: 1; overflow-y: auto; display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); align-content: start; scrollbar-width: none; }
-.session { padding: 14px 16px; position: relative; overflow: hidden; }
+.session { padding: 14px 16px; position: relative; overflow: hidden; cursor: pointer; }
+.ov-sess { cursor: pointer; }
 .session::before { content: ""; position: absolute; left: 0; top: 14px; bottom: 14px; width: 3px; border-radius: 0 3px 3px 0; background: var(--c, var(--muted)); }
 .session .top { display: flex; align-items: center; gap: 8px; }
 .session .proj { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -194,6 +195,44 @@ input[type=checkbox] { width: 18px; height: 18px; }
 .login input { width: 100%; }
 .dimmer { position: fixed; inset: 0; background: #000; opacity: 0; pointer-events: none; z-index: 30; transition: opacity 1s; }
 .dimmer.on { opacity: .6; }
+
+/* ---------- 会话详情弹窗 ---------- */
+.modal {
+  position: fixed; inset: 0; z-index: 25; background: rgba(0, 0, 0, .58);
+  display: grid; place-items: center; padding: calc(env(safe-area-inset-top) + 14px) 16px calc(env(safe-area-inset-bottom) + 14px);
+}
+.modal-card {
+  width: min(860px, 100%); height: min(88vh, 640px); display: flex; flex-direction: column; gap: 12px;
+  background: var(--card); user-select: text;
+}
+.modal-head { display: flex; align-items: center; gap: 10px; flex: none; padding-bottom: 8px; border-bottom: 1px solid color-mix(in oklab, var(--text) 10%, transparent); }
+.modal-title { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; font-weight: 600; }
+.modal-title .sub { font-size: .8em; color: var(--muted); font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.modal-body { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding-right: 4px; }
+.msg {
+  padding: 10px 13px; border-radius: 14px; font-size: .9em; line-height: 1.5;
+  background: color-mix(in oklab, var(--text) 6%, transparent); border: 1px solid color-mix(in oklab, var(--text) 8%, transparent);
+}
+.msg.user {
+  align-self: flex-end; max-width: 85%;
+  background: color-mix(in oklab, var(--accent) 16%, transparent); border-color: color-mix(in oklab, var(--accent) 30%, transparent);
+}
+.msg.assistant { align-self: stretch; }
+.msg-meta { display: flex; gap: 8px; align-items: center; font-size: .76em; color: var(--muted); margin-bottom: 6px; }
+.msg-text { white-space: pre-wrap; word-break: break-word; }
+.msg-tools { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.msg-tools span {
+  font-size: .76em; padding: 2px 8px; border-radius: 8px;
+  background: color-mix(in oklab, var(--gemini) 16%, transparent); color: var(--text);
+}
+.think {
+  margin: 4px 0 8px; padding: 6px 10px; border-radius: 10px;
+  background: color-mix(in oklab, var(--text) 5%, transparent); border-left: 3px solid var(--muted);
+}
+.think summary { cursor: pointer; font-size: .82em; color: var(--muted); list-style: none; }
+.think pre {
+  margin: 8px 0 2px; white-space: pre-wrap; word-break: break-word; font: .82em/1.45 inherit; color: var(--muted);
+}
 
 /* 竖屏备用：单列可滚动 */
 @media (orientation: portrait) {
