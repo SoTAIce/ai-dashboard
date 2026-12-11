@@ -1,0 +1,50 @@
+plugins {
+    id 'com.android.application'
+}
+
+// 签名密钥由 GitHub Actions 从仓库 Secrets 解出来，通过环境变量传进来。
+// 没配置时退回调试签名：能装，但之后的新版本不能覆盖安装。
+def keystoreFile = System.getenv('KEYSTORE_FILE')
+def keystorePassword = System.getenv('KEYSTORE_PASSWORD')
+
+android {
+    namespace 'local.aidashboard'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'local.aidashboard'
+        minSdk 21
+        targetSdk 34
+        // 每次 CI 构建递增，手机上可以直接覆盖安装新版本
+        versionCode((System.getenv('VERSION_CODE') ?: '1') as int)
+        versionName "1.0.${System.getenv('VERSION_CODE') ?: '0'}"
+    }
+
+    signingConfigs {
+        release {
+            if (keystoreFile) {
+                storeFile file(keystoreFile)
+                storeType 'pkcs12'
+                storePassword keystorePassword
+                keyAlias 'aid'
+                keyPassword keystorePassword
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig keystoreFile ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 与 web/icon.svg 相同：深色圆角底 + 三根柱子。安卓 8 以下用这个。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+    <path
+        android:fillColor="#14161a"
+        android:pathData="M112,0H400A112,112 0,0 1,512 112V400A112,112 0,0 1,400 512H112A112,112 0,0 1,0 400V112A112,112 0,0 1,112 0Z" />
+    <path
+        android:fillColor="#e76624"
+        android:pathData="M124,280H164A12,12 0,0 1,176 292V388A12,12 0,0 1,164 400H124A12,12 0,0 1,112 388V292A12,12 0,0 1,124 280Z" />
+    <path
+        android:fillColor="#338ced"
+        android:pathData="M236,200H276A12,12 0,0 1,288 212V388A12,12 0,0 1,276 400H236A12,12 0,0 1,224 388V212A12,12 0,0 1,236 200Z" />
+    <path
+        android:fillColor="#e76624"
+        android:pathData="M348,120H388A12,12 0,0 1,400 132V388A12,12 0,0 1,388 400H348A12,12 0,0 1,336 388V132A12,12 0,0 1,348 120Z" />
+</vector>

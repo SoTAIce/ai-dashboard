@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>连接服务器</title>
+<style>
+  :root { --bg: #0f1115; --card: #171a20; --text: #eef0f3; --muted: #8b929c; --border: #252932; --accent: #e76624; --bad: #dc3c3d; color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); }
+  body {
+    font: 15px/1.5 system-ui, Roboto, "Noto Sans SC", sans-serif; display: grid; place-items: center;
+    padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+    background: radial-gradient(60vw 70vh at 0% 0%, rgba(231,102,36,.16), transparent 70%), var(--bg);
+  }
+  form { width: min(440px, 100%); background: var(--card); border: 1px solid var(--border); border-radius: 22px; padding: 22px; display: grid; gap: 12px; }
+  .eyebrow { font-size: .72em; font-weight: 600; letter-spacing: .14em; color: var(--muted); }
+  h1 { margin: 0; font-size: 1.3em; font-weight: 500; }
+  p { margin: 0; color: var(--muted); font-size: .88em; }
+  label { display: grid; gap: 6px; font-size: .88em; }
+  input { font: inherit; color: inherit; background: rgba(238,240,243,.05); border: 1px solid var(--border); border-radius: 10px; padding: .6em .8em; outline: none; width: 100%; }
+  input:focus { border-color: var(--accent); }
+  .row { display: flex; gap: 10px; }
+  button { font: inherit; flex: 1; background: var(--accent); color: #fff; border: 0; border-radius: 12px; padding: .65em 1em; }
+  button.ghost { background: rgba(238,240,243,.08); color: var(--text); }
+  .err { color: var(--bad); font-size: .88em; background: rgba(220,60,61,.1); border-radius: 10px; padding: .6em .8em; }
+  .ver { text-align: right; font-size: .75em; color: var(--muted); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<form id="f" autocomplete="off">
+  <div class="eyebrow">AI 看板</div>
+  <h1>连接你的看板服务器</h1>
+  <p>填部署看板的地址，例如 https://dash.example.com。查看口令（VIEW_TOKEN）可以现在填，也可以进去后再填。</p>
+  <div class="err" id="err" hidden></div>
+  <label>服务器地址
+    <input id="server" type="url" inputmode="url" placeholder="https://dash.example.com" required>
+  </label>
+  <label>查看口令（可选）
+    <input id="token" type="password" placeholder="VIEW_TOKEN">
+  </label>
+  <div class="row">
+    <button type="button" class="ghost" id="retry" hidden>重试</button>
+    <button type="submit">连接</button>
+  </div>
+  <div class="ver" id="ver"></div>
+</form>
+<script>
+  const native = window.AidNative;
+  const $ = id => document.getElementById(id);
+  const saved = native ? native.getServer() : '';
+  $('server').value = saved;
+  if (native) $('ver').textContent = 'v' + native.version();
+
+  const err = new URLSearchParams(location.hash.slice(1)).get('err');
+  if (err) { $('err').textContent = err; $('err').hidden = false; }
+  if (err && saved) $('retry').hidden = false;
+  $('retry').onclick = () => native && native.reload();
+
+  // 补全 https://，并保证以 / 结尾（网页用相对路径请求 api/）
+  function normalize(raw) {
+    let s = raw.trim();
+    if (!/^https?:\/\//i.test(s)) s = 'https://' + s;
+    const u = new URL(s);
+    u.hash = ''; u.search = '';
+    if (!u.pathname.endsWith('/')) u.pathname += '/';
+    return u.toString();
+  }
+
+  $('f').onsubmit = e => {
+    e.preventDefault();
+    let url;
+    try { url = normalize($('server').value); }
+    catch { $('err').textContent = '地址格式不对'; $('err').hidden = false; return; }
+    if (native) native.connect(url, $('token').value.trim());
+  };
+</script>
+</body>
+</html>

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 自适应图标前景：三根柱子缩放到中间的安全区（108dp 画布里约 54dp 宽） -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:scaleX="0.1875"
+        android:scaleY="0.1875"
+        android:translateX="6"
+        android:translateY="5.25">
+        <path
+            android:fillColor="#e76624"
+            android:pathData="M124,280H164A12,12 0,0 1,176 292V388A12,12 0,0 1,164 400H124A12,12 0,0 1,112 388V292A12,12 0,0 1,124 280Z" />
+        <path
+            android:fillColor="#338ced"
+            android:pathData="M236,200H276A12,12 0,0 1,288 212V388A12,12 0,0 1,276 400H236A12,12 0,0 1,224 388V212A12,12 0,0 1,236 200Z" />
+        <path
+            android:fillColor="#e76624"
+            android:pathData="M348,120H388A12,12 0,0 1,400 132V388A12,12 0,0 1,388 400H348A12,12 0,0 1,336 388V132A12,12 0,0 1,348 120Z" />
+    </group>
+</vector>

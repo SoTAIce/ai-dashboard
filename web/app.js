@@ -382,8 +382,12 @@ setInterval(() => {
   goTo((current + 1) % (pages.length - 1)); // 自动翻页不经过「设置」页
 }, 1000);
 
+// 在安卓 App（android/）里运行时，由原生代码负责常亮、全屏和服务器地址
+const NATIVE = window.AidNative || null;
+
 let wakeLock = null;
 async function updateWake() {
+  if (NATIVE) { NATIVE.setKeepScreenOn(!!settings.wake); return; }
   try {
     if (settings.wake && 'wakeLock' in navigator && document.visibilityState === 'visible') {
       if (!wakeLock) { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => { wakeLock = null; }); }
@@ -425,6 +429,11 @@ function buildSettings() {
 }
 $('#logout').onclick = () => { localStorage.removeItem('aid_token'); location.reload(); };
 $('#fullscreen').onclick = goLandscape;
+if (NATIVE) {
+  $('#fullscreen').closest('label').hidden = true; // App 本身就是全屏横屏
+  $('#changeServer').hidden = false;
+  $('#changeServer').onclick = () => NATIVE.openSetup();
+}
 
 // ===== 数据连接 =====
 const tokenFromHash = new URLSearchParams(location.hash.slice(1)).get('token');

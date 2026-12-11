@@ -104,6 +104,22 @@ node ~/ai-dashboard/agent.mjs test
    - 开发者选项 →「充电时保持唤醒」
    - 电池 → 把 Chrome 设为「不受限制」，防止后台被杀
 
+### 或者：装安卓 App（推荐长期挂着用）
+
+`android/` 是一个很小的安卓外壳，打开就是全屏横屏的看板，用系统级方式保持常亮，不依赖 Chrome。网页内容仍然从你的服务器加载，所以改了 `web/` 只需要重新部署服务器，**不用重新装 App**。
+
+APK 由 GitHub Actions 编译，不需要在电脑上装 Android Studio：
+
+1. 把这个仓库推到 GitHub（建议私有仓库）。
+2. 仓库 **Settings → Secrets and variables → Actions → New repository secret**，添加两个：
+   - `KEYSTORE_BASE64`：本机 `.signing/KEYSTORE_BASE64.txt` 的全部内容
+   - `KEYSTORE_PASSWORD`：本机 `.signing/KEYSTORE_PASSWORD.txt` 的内容
+3. **Actions → 构建安卓 APK → Run workflow**。之后 `android/` 有改动推到 main 也会自动编译。
+4. 手机浏览器打开仓库的 **Releases → 安卓 App（最新版）**，下载 `ai-dashboard.apk` 安装（需要允许「安装未知来源应用」）。私有仓库要先在手机浏览器登录 GitHub。
+5. 第一次打开填服务器地址和查看口令。之后要换地址：看板「设置」页 →「更换服务器地址」。
+
+> `.signing/` 里是签名密钥，已被 `.gitignore` 排除。**请备份它**：丢了以后新版本就不能覆盖安装，只能卸载重装。不配 Secrets 也能编译，但每次都是临时密钥，同样不能覆盖安装。
+
 ## 自定义
 
 - **主题**：`web/app.js` 顶部的 `THEMES`，照着格式加一组颜色即可。
@@ -124,4 +140,6 @@ server/server.mjs     中转服务（接收、保存、实时推送，同时提�
 server/.env.example   配置模板
 collector/agent.mjs   电脑端采集器（hooks、状态栏、用量统计、一键配置）
 web/                  手机看板（PWA）
+android/              安卓 App 外壳（WebView，全屏横屏 + 常亮）
+.github/workflows/    GitHub Actions：编译 APK 并发布到 Releases
 ```

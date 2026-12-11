@@ -1,0 +1,249 @@
+package local.aidashboard;
+
+import android.annotation.SuppressLint;
+import android.app.Activity;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.graphics.Color;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.view.View;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+
+/**
+ * AI 看板的安卓外壳：全屏横屏的 WebView，加载你自己服务器上的看板网页。
+ * 第一次打开（或连不上时）显示内置的 setup.html 让你填服务器地址。
+ * 网页通过 window.AidNative 调用原生能力：屏幕常亮、回到设置页。
+ */
+public class MainActivity extends Activity {
+    private static final String PREFS = "aid";
+    private static final String KEY_SERVER = "server";
+    private static final String SETUP_URL = "file:///android_asset/setup.html";
+
+    private WebView web;
+    private SharedPreferences prefs;
+
+    @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+
+        if (Build.VERSION.SDK_INT >= 28) {
+            // 横屏时让网页铺满刘海那一侧，网页 CSS 已经用 safe-area 留了边距
+            WindowManager.LayoutParams lp = getWindow().getAttributes();
+            lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            getWindow().setAttributes(lp);
+        }
+
+        web = new WebView(this);
+        web.setBackgroundColor(Color.parseColor("#0f1115"));
+        setContentView(web);
+
+        WebSettings s = web.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setDatabaseEnabled(true);
+        s.setTextZoom(100); // 不跟随系统字体缩放，字号在看板设置里调
+        s.setMediaPlaybackRequiresUserGesture(false);
+        s.setUserAgentString(s.getUserAgentString() + " AidApp/1");
+
+        web.addJavascriptInterface(new Bridge(), "AidNative");
+        web.setWebViewClient(new Client());
+
+        setKeepScreenOn(true);
+        hideSystemUi();
+
+        String server = prefs.getString(KEY_SERVER, null);
+        if (server == null) showSetup(null);
+        else web.loadUrl(server);
+    }
+
+    // ---------- 页面切换 ----------
+
+    private void showSetup(String error) {
+        String url = SETUP_URL;
+        if (error != null) url += "#err=" + Uri.encode(error);
+        web.loadUrl(url);
+    }
+
+    private boolean isOurPage(Uri uri) {
+        if (uri == null) return false;
+        if ("file".equals(uri.getScheme())) return uri.toString().startsWith(SETUP_URL);
+        String server = prefs.getString(KEY_SERVER, null);
+        if (server == null) return false;
+        Uri s = Uri.parse(server);
+        return s.getHost() != null && s.getHost().equalsIgnoreCase(uri.getHost())
+                && s.getPort() == uri.getPort() && s.getScheme() != null && s.getScheme().equals(uri.getScheme());
+    }
+
+    /** 只允许在 WebView 里打开看板服务器和设置页；其它链接交给系统浏览器。 */
+    private boolean handleNavigation(Uri uri) {
+        if (isOurPage(uri)) return false;
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, uri));
+        } catch (Exception ignored) {
+            // 没有能打开它的应用就算了
+        }
+        return true;
+    }
+
+    private class Client extends WebViewClient {
+        @Override
+        public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+            return handleNavigation(request.getUrl());
+        }
+
+        @Override
+        @SuppressWarnings("deprecation")
+        public boolean shouldOverrideUrlLoading(WebView view, String url) {
+            return handleNavigation(Uri.parse(url));
+        }
+
+        @Override
+        public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+            if (Build.VERSION.SDK_INT >= 23 && request.isForMainFrame() && !request.getUrl().toString().startsWith(SETUP_URL)) {
+                showSetup("连不上服务器：" + error.getDescription());
+            }
+        }
+
+        @Override
+        @SuppressWarnings("deprecation")
+        public void onReceivedError(WebView view, int errorCode, String description, String failingUrl) {
+            // 安卓 6 以下走这里（只会报主页面的错误）
+            if (Build.VERSION.SDK_INT < 23 && failingUrl != null && !failingUrl.startsWith(SETUP_URL)) {
+                showSetup("连不上服务器：" + description);
+            }
+        }
+
+        @Override
+        public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse response) {
+            int code = response.getStatusCode();
+            if (request.isForMainFrame() && code >= 500) {
+                showSetup("服务器返回 " + code + "，可能是服务没启动");
+            }
+        }
+    }
+
+    // ---------- 网页可调用的原生能力 ----------
+
+    private class Bridge {
+        /** 当前保存的服务器地址，没有时返回空字符串 */
+        @JavascriptInterface
+        public String getServer() {
+            return prefs.getString(KEY_SERVER, "");
+        }
+
+        /** 保存服务器地址并打开；token 非空时带上 #token= 让网页记住查看口令 */
+        @JavascriptInterface
+        public void connect(final String server, final String token) {
+            runOnUiThread(() -> {
+                Uri u = Uri.parse(server);
+                String scheme = u.getScheme();
+                if (u.getHost() == null || !("https".equals(scheme) || "http".equals(scheme))) {
+                    showSetup("地址格式不对：" + server);
+                    return;
+                }
+                prefs.edit().putString(KEY_SERVER, server).apply();
+                String url = server;
+                if (token != null && !token.isEmpty()) url += "#token=" + Uri.encode(token);
+                web.loadUrl(url);
+            });
+        }
+
+        /** 重新打开已保存的服务器 */
+        @JavascriptInterface
+        public void reload() {
+            runOnUiThread(() -> {
+                String server = prefs.getString(KEY_SERVER, null);
+                if (server == null) showSetup(null);
+                else web.loadUrl(server);
+            });
+        }
+
+        /** 回到填服务器地址的页面 */
+        @JavascriptInterface
+        public void openSetup() {
+            runOnUiThread(() -> showSetup(null));
+        }
+
+        /** 由看板「保持屏幕常亮」开关控制 */
+        @JavascriptInterface
+        public void setKeepScreenOn(final boolean on) {
+            runOnUiThread(() -> MainActivity.this.setKeepScreenOn(on));
+        }
+
+        @JavascriptInterface
+        public String version() {
+            return BuildConfig.VERSION_NAME;
+        }
+    }
+
+    // ---------- 全屏与常亮 ----------
+
+    private void setKeepScreenOn(boolean on) {
+        if (on) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
+
+    @SuppressWarnings("deprecation")
+    private void hideSystemUi() {
+        if (Build.VERSION.SDK_INT >= 30) {
+            getWindow().setDecorFitsSystemWindows(false);
+            WindowInsetsController c = getWindow().getInsetsController();
+            if (c != null) {
+                c.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+                c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            }
+        } else {
+            getWindow().getDecorView().setSystemUiVisibility(
+                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                            | View.SYSTEM_UI_FLAG_FULLSCREEN
+                            | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                            | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                            | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                            | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+        }
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) hideSystemUi(); // 下拉通知栏回来后重新隐藏
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        web.onResume();
+    }
+
+    @Override
+    protected void onPause() {
+        web.onPause();
+        super.onPause();
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public void onBackPressed() {
+        if (web.canGoBack()) web.goBack();
+        else super.onBackPressed();
+    }
+
+    @Override
+    protected void onDestroy() {
+        web.destroy();
+        super.onDestroy();
+    }
+}
