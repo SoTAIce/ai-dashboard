@@ -28,7 +28,17 @@
 
 ## 第一步：部署服务器
 
-需要一台有公网 IP 的服务器和一个域名（手机的屏幕常亮、安装到主屏幕都要求 HTTPS）。
+需要一台有公网 IP 的服务器和一个域名。一定要上 HTTPS：不然口令和看板数据都是明文传输，手机浏览器的屏幕常亮、安装到主屏幕也只在 HTTPS 下可用。
+
+**没有域名？用 DuckDNS 免费子域名**
+
+1. 打开 [duckdns.org](https://www.duckdns.org)，用 GitHub 或 Google 账号登录。
+2. 起一个子域名，例如 `myaidash`，得到 `myaidash.duckdns.org`。
+3. 在 current ip 一栏填服务器的公网 IP，点 update ip。服务器 IP 固定的话只要填这一次。
+4. 在云服务商的防火墙 / 安全组里放行 **80 和 443** 端口（Caddy 申请证书要用到 80）。
+5. 下面 Caddyfile 里的域名换成 `myaidash.duckdns.org` 即可。
+
+> DuckDNS 是免费的个人项目，没有服务保证。万一以后要换域名，改 Caddyfile、重启 Caddy，再在 App 设置页「更换服务器地址」就行。
 
 ```bash
 # 1. 把整个 ai-dashboard 文件夹传到服务器，例如 /opt/ai-dashboard
