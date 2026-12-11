@@ -1,0 +1,443 @@
+'use strict';
+// ===== 设置与主题 =====
+const SERIES = { // 已用配色校验工具验证过的色值，按深浅模式分开
+  dark: { claude: '#e76624', gemini: '#338ced' },
+  light: { claude: '#f47230', gemini: '#257de0' },
+};
+const THEMES = {
+  night:  { name: '墨夜', mode: 'dark',  bg: '#0f1115', card: '#171a20', text: '#eef0f3', muted: '#8b929c', border: '#252932', accent: '#e76624' },
+  oled:   { name: '纯黑', mode: 'dark',  bg: '#000000', card: '#0d0e10', text: '#e8e8e8', muted: '#80868e', border: '#1d1f23', accent: '#338ced' },
+  forest: { name: '森林', mode: 'dark',  bg: '#0c1512', card: '#13201b', text: '#e4efe9', muted: '#8aa397', border: '#22342c', accent: '#0aac23' },
+  dusk:   { name: '落日', mode: 'dark',  bg: '#18111a', card: '#221825', text: '#f3e6ef', muted: '#a8939f', border: '#3a2a38', accent: '#e24d8b' },
+  paper:  { name: '纸白', mode: 'light', bg: '#f3efe8', card: '#fffdf9', text: '#1d1b18', muted: '#6f6a62', border: '#e4ded3', accent: '#f47230' },
+  sea:    { name: '海盐', mode: 'light', bg: '#eaf0f6', card: '#ffffff', text: '#122030', muted: '#5a6878', border: '#d6e0ea', accent: '#257de0' },
+};
+const DEFAULTS = { theme: 'night', accent: '', scale: 1, budgetClaude: '', budgetGemini: '', wake: true, autoCycle: false, cycleSec: 20, dimNight: false, range: {} };
+const settings = { ...DEFAULTS, ...JSON.parse(localStorage.getItem('aid_settings') || '{}') };
+settings.range ||= {};
+const saveSettings = () => localStorage.setItem('aid_settings', JSON.stringify(settings));
+
+function applyTheme() {
+  const t = THEMES[settings.theme] || THEMES.night;
+  const s = SERIES[t.mode];
+  const root = document.documentElement.style;
+  for (const k of ['bg', 'card', 'text', 'muted', 'border']) root.setProperty(`--${k}`, t[k]);
+  root.setProperty('--accent', settings.accent || t.accent);
+  root.setProperty('--claude', s.claude);
+  root.setProperty('--gemini', s.gemini);
+  root.setProperty('--scale', settings.scale);
+  root.setProperty('--warning-ink', t.mode === 'light' ? '#8a5a00' : '#fbb315'); // 浅色背景上黄字需要更深
+  root.setProperty('color-scheme', t.mode);
+  document.querySelector('meta[name=theme-color]').content = t.bg;
+}
+
+// ===== 工具函数 =====
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+function fmt(n) {
+  if (n == null || isNaN(n)) return '—';
+  if (n >= 1e9) return (n / 1e9).toFixed(2) + 'B';
+  if (n >= 1e6) return (n / 1e6).toFixed(n >= 1e7 ? 1 : 2) + 'M';
+  if (n >= 1e3) return (n / 1e3).toFixed(n >= 1e4 ? 0 : 1) + 'K';
+  return String(Math.round(n));
+}
+const hhmm = t => new Date(t).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
+const mmdd = t => { const d = new Date(t); return `${d.getMonth() + 1}/${d.getDate()}`; };
+function ago(t) {
+  if (!t) return '从未';
+  const s = Math.max(0, (Date.now() - t) / 1000);
+  if (s < 60) return '刚刚';
+  if (s < 3600) return `${Math.floor(s / 60)} 分钟前`;
+  if (s < 86400) return `${Math.floor(s / 3600)} 小时前`;
+  return `${Math.floor(s / 86400)} 天前`;
+}
+function dur(ms) {
+  const m = Math.floor(ms / 60000);
+  return m < 60 ? `${m} 分钟` : `${Math.floor(m / 60)} 小时 ${m % 60} 分`;
+}
+const toMs = v => (typeof v === 'number' ? (v < 1e12 ? v * 1000 : v) : Date.parse(v) || null);
+const NAMES = { claude: 'Claude', gemini: 'Gemini' };
+const vh = () => window.innerHeight;
+
+// ===== 组件 =====
+function flagFor(pct) {
+  if (pct >= 95) return `<span class="flag crit">⛔ 即将用完</span>`;
+  if (pct >= 80) return `<span class="flag warn">⚠ 接近上限</span>`;
+  return '';
+}
+function ring(pct, color, size, caption) {
+  const sw = Math.max(8, size * 0.075);
+  const r = (size - sw) / 2, c = 2 * Math.PI * r;
+  const p = Math.max(0, Math.min(100, pct));
+  return `<div class="ring" style="width:${size}px;height:${size}px" role="img" aria-label="${esc(caption)} ${Math.round(pct)}%">
+    <svg width="${size}" height="${size}"><circle class="track" cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke-width="${sw}"/>
+    <circle class="val" cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="${color}" stroke-width="${sw}" stroke-linecap="round"
+      stroke-dasharray="${c}" stroke-dashoffset="${c * (1 - p / 100)}"/></svg>
+    <div class="center"><div class="pct" style="font-size:${size * 0.27}px">${Math.round(pct)}<small>%</small></div>
+    <div class="cap">${esc(caption)}</div></div></div>`;
+}
+function linear(label, pct, right, color) {
+  const p = Math.max(0, Math.min(100, pct));
+  return `<div class="lin"><div class="label"><span>${esc(label)}</span><span><b class="num">${Math.round(pct)}%</b>${right ? ' · ' + esc(right) : ''}</span></div>
+    <div class="track"><div class="fill" style="width:${p}%;background:${color}"></div></div></div>`;
+}
+
+// 柱状图：按容器实际像素尺寸绘制，文字不会被拉伸
+const charts = new Map();
+function chartSlot(id, points, color, labelFn, tickEvery) {
+  charts.set(id, { points, color, labelFn, tickEvery });
+  return `<div class="chart" id="${id}"></div>`;
+}
+function drawCharts() {
+  for (const [id, cfg] of charts) {
+    const el = document.getElementById(id);
+    if (!el) { charts.delete(id); continue; }
+    const W = el.clientWidth, H = el.clientHeight;
+    if (!W || !H) continue;
+    const { points, color, labelFn, tickEvery } = cfg;
+    const top = 16, bottom = 20, n = points.length;
+    const max = Math.max(1, ...points.map(p => p.tokens));
+    const slot = W / n, gap = Math.max(2, slot * 0.28), bw = slot - gap;
+    const base = H - bottom, y = v => top + (base - top) * (1 - v / max);
+    let out = `<line class="grid-line" x1="0" x2="${W}" y1="${base}" y2="${base}"/>
+      <line class="grid-line" x1="0" x2="${W}" y1="${top}" y2="${top}" stroke-dasharray="2 5"/>
+      <text class="axis" x="${W}" y="${top - 5}" text-anchor="end">${fmt(max)}</text>`;
+    points.forEach((p, i) => {
+      const x = i * slot + gap / 2, h = base - y(p.tokens), r = Math.min(4, bw / 2, h);
+      const d = h <= 0.5 ? '' : `M${x},${base}V${base - h + r}Q${x},${base - h} ${x + r},${base - h}H${x + bw - r}Q${x + bw},${base - h} ${x + bw},${base - h + r}V${base}Z`;
+      out += `<rect class="hit" x="${i * slot}" y="0" width="${slot}" height="${H}" data-i="${i}"/>`;
+      out += `<path class="bar" d="${d}" fill="${color}"/>`;
+      if (i % tickEvery === 0) out += `<text class="axis" x="${x + bw / 2}" y="${H - 4}" text-anchor="middle">${esc(labelFn(p.t, true))}</text>`;
+    });
+    el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="token 用量柱状图">${out}</svg>`;
+    if (!el.dataset.wired) wireChart(el);
+  }
+}
+function wireChart(el) {
+  el.dataset.wired = '1';
+  let tip = null;
+  const clear = () => { tip?.remove(); tip = null; el.classList.remove('hovering'); el.querySelectorAll('.bar.on').forEach(b => b.classList.remove('on')); };
+  const show = e => {
+    const i = Number(e.target.dataset?.i);
+    const cfg = charts.get(el.id);
+    if (isNaN(i) || !cfg) return;
+    el.querySelectorAll('.bar.on').forEach(b => b.classList.remove('on'));
+    e.target.nextElementSibling?.classList.add('on');
+    el.classList.add('hovering');
+    tip ||= el.appendChild(Object.assign(document.createElement('div'), { className: 'tip' }));
+    tip.textContent = `${cfg.labelFn(cfg.points[i].t, false)}  ${fmt(cfg.points[i].tokens)} tokens`;
+    const r = e.target.getBoundingClientRect(), cr = el.getBoundingClientRect();
+    tip.style.left = `${Math.min(cr.width - 70, Math.max(70, r.left - cr.left + r.width / 2))}px`;
+  };
+  el.addEventListener('pointerover', show);
+  el.addEventListener('pointerdown', show);
+  el.addEventListener('pointerleave', clear);
+}
+const hourLabel = (t, short) => short ? `${new Date(t).getHours()}时` : `${hhmm(t)} 起`;
+const dayLabel = (t, short) => short ? mmdd(t) : new Date(t).toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'short' });
+
+// ===== 额度 =====
+function quota(source) {
+  const u = state.usage?.[source];
+  const rl = state.limits?.[source]?.rate_limits;
+  const rows = [];
+  if (rl?.five_hour?.used_percentage != null) {
+    const r = toMs(rl.five_hour.resets_at);
+    rows.push({ label: '5 小时额度', pct: rl.five_hour.used_percentage, right: r ? `${hhmm(r)} 重置` : '' });
+  }
+  if (rl?.seven_day?.used_percentage != null) {
+    const r = toMs(rl.seven_day.resets_at);
+    rows.push({ label: '7 天额度', pct: rl.seven_day.used_percentage, right: r ? `${mmdd(r)} 重置` : '' });
+  }
+  if (!rows.length && u) {
+    if (source === 'claude' && Number(settings.budgetClaude) > 0) {
+      const b = u.block;
+      rows.push({ label: '5 小时（估算）', pct: (b?.tokens || 0) / settings.budgetClaude * 100, right: b ? `${hhmm(b.end)} 重置` : '无活动窗口' });
+    }
+    if (source === 'gemini' && Number(settings.budgetGemini) > 0) {
+      rows.push({ label: '今日（估算）', pct: u.windows.today.tokens / settings.budgetGemini * 100, right: '' });
+    }
+  }
+  return { u, rows, color: `var(--${source})` };
+}
+function headline(source, u) {
+  if (source === 'claude' && u?.block) return { v: u.block.tokens, cap: `当前窗口 · ${hhmm(u.block.end)} 重置` };
+  return { v: u?.windows?.today?.tokens, cap: '今日 tokens' };
+}
+
+// ===== 渲染 =====
+let state = {};
+
+function renderOverviewProvider(source) {
+  const { u, rows, color } = quota(source);
+  const el = document.getElementById(source === 'claude' ? 'ovClaude' : 'ovGemini');
+  const size = Math.round(Math.min(vh() * 0.46, (el.clientWidth || 300) * 0.62));
+  let main;
+  if (rows.length) main = `${ring(rows[0].pct, color, size, rows[0].right || rows[0].label)}${flagFor(rows[0].pct)}`;
+  else {
+    const h = headline(source, u);
+    main = `<div style="align-self:stretch"><div class="bignum" style="font-size:${size * 0.3}px">${fmt(h.v)}</div><div class="muted small" style="margin-top:.6em">${esc(h.cap)}</div>
+      ${u ? `<div class="mini">${chartSlot(`ov-${source}`, u.hourly, color, hourLabel, 6)}</div>` : ''}</div>`;
+  }
+  const second = rows[1]
+    ? `<div class="kv"><div class="v">${Math.round(rows[1].pct)}%</div><div class="k">${esc(rows[1].label)}</div></div>` : '';
+  el.innerHTML = `<div class="head"><i class="swatch" style="background:${color}"></i><span class="name">${NAMES[source]}</span>
+      <span class="sub">${u ? ago(u.updatedAt) : '暂无数据'}</span></div>
+    ${main}
+    <div class="foot">${second}
+      <div class="kv"><div class="v">${fmt(u?.windows?.today?.tokens)}</div><div class="k">今日</div></div>
+      <div class="kv"><div class="v">${fmt(u?.windows?.d7?.tokens)}</div><div class="k">近 7 天</div></div></div>`;
+}
+
+function renderProviderPage(source) {
+  const el = document.getElementById(source === 'claude' ? 'pgClaude' : 'pgGemini');
+  const { u, rows, color } = quota(source);
+  if (!u) {
+    el.innerHTML = `<div class="empty-state"><div><div class="eyebrow">${NAMES[source]}</div>
+      还没有收到用量数据<br><span class="small">在电脑上运行 <code>node agent.mjs usage</code> 试试</span></div></div>`;
+    return;
+  }
+  const w = u.windows;
+  const size = Math.round(Math.min(vh() * 0.5, 210));
+  let gauge;
+  if (rows.length) gauge = `${ring(rows[0].pct, color, size, rows[0].label)}<div class="muted small">${esc(rows[0].right)} ${flagFor(rows[0].pct)}</div>`;
+  else {
+    const h = headline(source, u);
+    gauge = `<div style="text-align:center"><div class="bignum" style="font-size:${size * 0.28}px">${fmt(h.v)}</div>
+      <div class="muted small" style="margin-top:.6em">${esc(h.cap)}</div><div class="muted small" style="margin-top:.4em">在设置里填额度参考值可显示百分比</div></div>`;
+  }
+  const extra = rows[1] ? linear(rows[1].label, rows[1].pct, rows[1].right, color)
+    : (u.models[0] ? `<div class="lin muted small" style="text-align:center">今日主要模型：${esc(u.models[0].model)}</div>` : '<div></div>');
+  const range = settings.range[source] || 'h24';
+  el.innerHTML = `
+    <div class="card quota">
+      <div class="head"><i class="swatch" style="background:${color}"></i><span class="name">${NAMES[source]}</span>
+        <span class="sub">${ago(u.updatedAt)}</span></div>
+      ${gauge}${extra}
+    </div>
+    <div class="card stats">
+      <div class="kv"><div class="v">${fmt(w.h5.tokens)}</div><div class="k">近 5 小时</div></div>
+      <div class="kv"><div class="v">${fmt(w.today.tokens)}</div><div class="k">今日 · ${w.today.msgs} 次回复</div></div>
+      <div class="kv"><div class="v">${fmt(w.d7.tokens)}</div><div class="k">近 7 天</div></div>
+      <div class="kv"><div class="v">${fmt(w.today.cacheRead)}</div><div class="k">今日缓存读取</div></div>
+    </div>
+    <div class="card chart-card">
+      <div class="chart-head"><span class="eyebrow">token 用量</span>
+        <div class="seg" data-source="${source}">
+          <button class="${range === 'h24' ? 'on' : ''}" data-r="h24">24 小时</button>
+          <button class="${range === 'd7' ? 'on' : ''}" data-r="d7">7 天</button></div></div>
+      ${range === 'h24' ? chartSlot(`ch-${source}`, u.hourly, color, hourLabel, 4) : chartSlot(`ch-${source}`, u.daily, color, dayLabel, 1)}
+    </div>`;
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('.seg button'); if (!b) return;
+  settings.range[b.parentElement.dataset.source] = b.dataset.r; saveSettings(); render();
+});
+
+const STATUS = {
+  attention: { icon: '⚠', label: '需要你处理', order: 0, c: 'var(--warning)' },
+  running: { icon: '<i class="spin"></i>', label: '运行中', order: 1, c: 'var(--gemini)' },
+  done: { icon: '✓', label: '已完成', order: 2, c: 'var(--good)' },
+  waiting: { icon: '○', label: '待输入', order: 3, c: 'var(--muted)' },
+  idle: { icon: '…', label: '空闲', order: 4, c: 'var(--muted)' },
+  ended: { icon: '■', label: '已结束', order: 5, c: 'var(--muted)' },
+};
+const EVENT_LABEL = {
+  SessionStart: '开始会话', UserPromptSubmit: '收到新指令', PreToolUse: '调用工具', PostToolUse: '工具完成',
+  Notification: '需要你处理', Stop: '本轮完成', SessionEnd: '会话结束', SubagentStop: '子任务完成', PreCompact: '压缩上下文',
+  BeforeAgent: '收到新指令', AfterAgent: '本轮完成', BeforeTool: '调用工具', AfterTool: '工具完成',
+};
+const srcColor = s => `var(--${s === 'gemini' ? 'gemini' : 'claude'})`;
+
+function sortedSessions() {
+  return Object.values(state.sessions || {}).sort((a, b) =>
+    (STATUS[a.status]?.order ?? 9) - (STATUS[b.status]?.order ?? 9) || b.updatedAt - a.updatedAt);
+}
+
+function renderSessions() {
+  const list = sortedSessions();
+  $('#sessions').innerHTML = list.length ? list.map(s => {
+    const st = STATUS[s.status] || STATUS.idle;
+    const bits = [];
+    if (s.status === 'running' && s.tool) bits.push(`正在用 ${esc(s.tool)}`);
+    if (s.status === 'running' && s.turnStartedAt) bits.push(`已 ${dur(Date.now() - s.turnStartedAt)}`);
+    if (s.model) bits.push(esc(s.model));
+    if (s.contextPct != null) bits.push(`上下文 ${Math.round(s.contextPct)}%`);
+    bits.push(ago(s.updatedAt));
+    return `<div class="card session" style="--c:${st.c}"><div class="top"><i class="swatch" style="background:${srcColor(s.source)}"></i>
+      <span class="proj">${esc(s.project || s.id)}</span><span class="pill ${esc(s.status)}">${st.icon} ${st.label}</span></div>
+      ${s.status === 'attention' && s.note ? `<div class="note">${esc(s.note)}</div>` : ''}
+      <div class="meta">${bits.join(' · ')}</div><div class="meta">${esc(s.device || '')}</div></div>`;
+  }).join('') : '<div class="blank">暂时没有会话<br><span class="small">电脑上启动 Claude Code 或 Gemini CLI 后会出现在这里</span></div>';
+
+  $('#feed').innerHTML = (state.feed || []).slice(0, 30).map(f =>
+    `<li><time>${hhmm(f.t)}</time><i class="swatch" style="background:${srcColor(f.source)}"></i>
+      <span>${esc(f.project || NAMES[f.source] || '')} · ${esc(EVENT_LABEL[f.event] || f.event)}${f.tool ? ' ' + esc(f.tool) : ''}</span></li>`).join('')
+    || '<li class="muted">暂无</li>';
+
+  const active = list.filter(s => ['attention', 'running', 'done'].includes(s.status)).slice(0, 3);
+  $('#ovSessions').innerHTML = active.map(s => {
+    const st = STATUS[s.status];
+    return `<div class="ov-sess"><span class="pill ${s.status}" style="margin:0">${st.icon} ${st.label}</span>
+      <span class="p">${esc(s.project || s.id)}</span><span class="s">${s.status === 'running' && s.tool ? esc(s.tool) : ago(s.updatedAt)}</span></div>`;
+  }).join('') || '<div class="muted small">没有进行中的会话</div>';
+}
+
+function renderSettingsInfo() {
+  const d = Object.entries(state.devices || {}).map(([k, t]) => `${esc(k)}（${ago(t)}）`).join('，');
+  $('#devices').innerHTML = d ? `已连接的电脑：${d}` : '还没有电脑推送过数据。';
+}
+
+function render() {
+  renderOverviewProvider('claude');
+  renderOverviewProvider('gemini');
+  renderProviderPage('claude');
+  renderProviderPage('gemini');
+  renderSessions();
+  renderSettingsInfo();
+  requestAnimationFrame(drawCharts);
+}
+
+// ===== 时钟、翻页、常亮 =====
+function tick() {
+  const now = new Date();
+  $('#clock').textContent = hhmm(now);
+  $('#date').textContent = now.toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' });
+  const h = now.getHours();
+  $('#dimmer').classList.toggle('on', settings.dimNight && (h >= 23 || h < 7));
+}
+
+const pager = $('#pager');
+const pages = [...document.querySelectorAll('.page')];
+let current = 0;
+pages.forEach((p, i) => {
+  const b = document.createElement('button');
+  b.setAttribute('aria-label', p.dataset.title);
+  b.title = p.dataset.title;
+  b.onclick = () => goTo(i);
+  $('#dots').appendChild(b);
+});
+function goTo(i) { pager.scrollTo({ left: i * pager.clientWidth, behavior: 'smooth' }); }
+function onScroll() {
+  const i = Math.round(pager.scrollLeft / pager.clientWidth);
+  if (i === current && $('#dots').children[i].classList.contains('on')) return;
+  current = i;
+  [...$('#dots').children].forEach((d, k) => d.classList.toggle('on', k === i));
+  localStorage.setItem('aid_page', i);
+}
+pager.addEventListener('scroll', onScroll, { passive: true });
+let resizeTimer;
+window.addEventListener('resize', () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => { pager.scrollTo({ left: current * pager.clientWidth }); render(); }, 150);
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'ArrowRight') goTo(Math.min(pages.length - 1, current + 1));
+  if (e.key === 'ArrowLeft') goTo(Math.max(0, current - 1));
+});
+
+let lastTouch = Date.now(), lastCycle = Date.now();
+['pointerdown', 'scroll'].forEach(ev => pager.addEventListener(ev, () => { lastTouch = Date.now(); }, { passive: true }));
+setInterval(() => {
+  const every = Math.max(5, Number(settings.cycleSec) || 20) * 1000;
+  if (!settings.autoCycle || Date.now() - lastTouch < 60000 || Date.now() - lastCycle < every) return;
+  lastCycle = Date.now();
+  goTo((current + 1) % (pages.length - 1)); // 自动翻页不经过「设置」页
+}, 1000);
+
+let wakeLock = null;
+async function updateWake() {
+  try {
+    if (settings.wake && 'wakeLock' in navigator && document.visibilityState === 'visible') {
+      if (!wakeLock) { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => { wakeLock = null; }); }
+    } else if (wakeLock) { await wakeLock.release(); wakeLock = null; }
+  } catch { /* 需要 HTTPS 且页面可见 */ }
+}
+document.addEventListener('visibilitychange', updateWake);
+
+async function goLandscape() {
+  try {
+    if (!document.fullscreenElement) await document.documentElement.requestFullscreen();
+    await screen.orientation?.lock?.('landscape');
+  } catch { /* 部分浏览器只在全屏或安装为应用后允许锁定方向 */ }
+}
+
+// ===== 设置页 =====
+function buildSettings() {
+  $('#themes').innerHTML = Object.entries(THEMES).map(([k, t]) =>
+    `<button class="theme-btn ${k === settings.theme ? 'on' : ''}" data-k="${k}" style="background:${t.bg};color:${t.text}">${t.name}
+      <div class="chips"><i style="background:${t.card};border:1px solid ${t.border}"></i><i style="background:${t.accent}"></i><i style="background:${SERIES[t.mode].gemini}"></i></div></button>`).join('');
+  $('#themes').onclick = e => {
+    const b = e.target.closest('.theme-btn'); if (!b) return;
+    settings.theme = b.dataset.k; settings.accent = ''; saveSettings(); applyTheme(); buildSettings(); render();
+  };
+  const t = THEMES[settings.theme] || THEMES.night;
+  $('#accent').value = settings.accent || t.accent;
+  $('#accent').oninput = e => { settings.accent = e.target.value; saveSettings(); applyTheme(); };
+  $('#accentReset').onclick = () => { settings.accent = ''; saveSettings(); applyTheme(); buildSettings(); };
+  $('#scale').value = settings.scale;
+  $('#scale').oninput = e => { settings.scale = Number(e.target.value); saveSettings(); applyTheme(); };
+  for (const id of ['budgetClaude', 'budgetGemini', 'cycleSec']) {
+    $('#' + id).value = settings[id];
+    $('#' + id).onchange = e => { settings[id] = e.target.value; saveSettings(); render(); };
+  }
+  for (const id of ['wake', 'autoCycle', 'dimNight']) {
+    $('#' + id).checked = !!settings[id];
+    $('#' + id).onchange = e => { settings[id] = e.target.checked; saveSettings(); updateWake(); tick(); };
+  }
+}
+$('#logout').onclick = () => { localStorage.removeItem('aid_token'); location.reload(); };
+$('#fullscreen').onclick = goLandscape;
+
+// ===== 数据连接 =====
+const tokenFromHash = new URLSearchParams(location.hash.slice(1)).get('token');
+if (tokenFromHash) { localStorage.setItem('aid_token', tokenFromHash); history.replaceState(null, '', location.pathname); }
+let token = localStorage.getItem('aid_token');
+
+function setConn(kind, text) { $('#conn').className = 'conn ' + kind; $('#conn').title = text; }
+
+let es = null;
+function connect() {
+  if (!token) { $('#login').hidden = false; return; }
+  es?.close();
+  es = new EventSource(`api/stream?token=${encodeURIComponent(token)}`);
+  es.addEventListener('state', e => {
+    state = JSON.parse(e.data);
+    setConn('ok', '实时连接');
+    render();
+  });
+  es.onerror = async () => {
+    setConn('bad', '重连中');
+    try {
+      const r = await fetch(`api/state?token=${encodeURIComponent(token)}`);
+      if (r.status === 401) { es.close(); localStorage.removeItem('aid_token'); token = null; $('#login').hidden = false; }
+    } catch { /* 网络断开，EventSource 会自动重连 */ }
+  };
+}
+$('#loginForm').onsubmit = e => {
+  e.preventDefault();
+  token = $('#tokenInput').value.trim();
+  localStorage.setItem('aid_token', token);
+  $('#login').hidden = true;
+  connect();
+};
+
+// ===== 启动 =====
+applyTheme();
+buildSettings();
+tick();
+setInterval(tick, 1000);
+setInterval(() => { if (state.serverTime) render(); }, 30000); // 刷新「x 分钟前」
+render();
+connect();
+updateWake();
+// 已安装为应用时，第一次点屏幕自动锁定横屏
+document.addEventListener('pointerdown', () => {
+  if (matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches) screen.orientation?.lock?.('landscape').catch(() => {});
+}, { once: true });
+requestAnimationFrame(() => {
+  const saved = Number(localStorage.getItem('aid_page') || 0);
+  pager.scrollTo({ left: saved * pager.clientWidth });
+  onScroll();
+});
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

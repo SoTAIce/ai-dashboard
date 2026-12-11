@@ -1,0 +1,5 @@
+server/.env
+server/state.json
+server/state.json.tmp
+node_modules/
+.claude/
