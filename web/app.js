@@ -178,27 +178,35 @@ function quota(source) {
   const rl = state.limits?.[source]?.rate_limits;
   const rows = [];
   if (rl?.five_hour?.used_percentage != null) {
+    const pct = rl.five_hour.used_percentage;
+    const left = Math.max(0, Math.round(100 - pct));
     const r = toMs(rl.five_hour.resets_at);
-    rows.push({ label: '5 小时额度', pct: rl.five_hour.used_percentage, right: r ? `${hhmm(r)} 重置` : '' });
+    rows.push({ label: '5 小时额度', pct, left, right: `剩 ${left}%${r ? ' · ' + hhmm(r) + ' 重置' : ''}` });
   }
   if (rl?.seven_day?.used_percentage != null) {
+    const pct = rl.seven_day.used_percentage;
+    const left = Math.max(0, Math.round(100 - pct));
     const r = toMs(rl.seven_day.resets_at);
-    rows.push({ label: '7 天额度', pct: rl.seven_day.used_percentage, right: r ? `${mmdd(r)} 重置` : '' });
+    rows.push({ label: '7 天额度', pct, left, right: `剩 ${left}%${r ? ' · ' + mmdd(r) + ' 重置' : ''}` });
   }
   if (!rows.length && u) {
     if (source === 'claude' && Number(settings.budgetClaude) > 0) {
       const b = u.block;
-      rows.push({ label: '5 小时（估算）', pct: (b?.tokens || 0) / settings.budgetClaude * 100, right: b ? `${hhmm(b.end)} 重置` : '无活动窗口' });
+      const pct = (b?.tokens || u.windows.h5.tokens || 0) / settings.budgetClaude * 100;
+      const left = Math.max(0, Math.round(100 - pct));
+      rows.push({ label: '5 小时（估算）', pct, left, right: `剩 ${left}%${b ? ' · ' + hhmm(b.end) + ' 重置' : ''}` });
     }
     if (source === 'gemini' && Number(settings.budgetGemini) > 0) {
-      rows.push({ label: '今日（估算）', pct: u.windows.today.tokens / settings.budgetGemini * 100, right: '' });
+      const pct = (u.windows.h5.tokens || 0) / settings.budgetGemini * 100;
+      const left = Math.max(0, Math.round(100 - pct));
+      rows.push({ label: '5 小时（估算）', pct, left, right: `剩 ${left}%` });
     }
   }
   return { u, rows, color: `var(--${source})` };
 }
 function headline(source, u) {
-  if (source === 'claude' && u?.block) return { v: u.block.tokens, cap: `当前窗口 · ${hhmm(u.block.end)} 重置` };
-  return { v: u?.windows?.today?.tokens, cap: '今日 tokens' };
+  if (source === 'claude' && u?.block) return { v: u.block.tokens, cap: `5 小时窗口 · ${hhmm(u.block.end)} 重置` };
+  return { v: u?.windows?.h5?.tokens, cap: '近 5 小时 tokens' };
 }
 
 // ===== 渲染 =====
@@ -216,12 +224,12 @@ function renderOverviewProvider(source) {
       ${u ? `<div class="mini">${chartSlot(`ov-${source}`, u.hourly, color, hourLabel, 6)}</div>` : ''}</div>`;
   }
   const second = rows[1]
-    ? `<div class="kv"><div class="v">${Math.round(rows[1].pct)}%</div><div class="k">${esc(rows[1].label)}</div></div>` : '';
+    ? `<div class="kv"><div class="v">剩 ${rows[1].left}%</div><div class="k">${esc(rows[1].label)}</div></div>` : '';
   el.innerHTML = `<div class="head"><i class="swatch" style="background:${color}"></i><span class="name">${NAMES[source]}</span>
       <span class="sub">${u ? ago(u.updatedAt) : '暂无数据'}</span></div>
     ${main}
     <div class="foot">${second}
-      <div class="kv"><div class="v">${fmt(u?.windows?.today?.tokens)}</div><div class="k">今日</div></div>
+      <div class="kv"><div class="v">${fmt(u?.windows?.h5?.tokens)}</div><div class="k">近 5 小时</div></div>
       <div class="kv"><div class="v">${fmt(u?.windows?.d7?.tokens)}</div><div class="k">近 7 天</div></div></div>`;
 }
 
@@ -253,8 +261,8 @@ function renderProviderPage(source) {
     </div>
     <div class="card stats">
       <div class="kv"><div class="v">${fmt(w.h5.tokens)}</div><div class="k">近 5 小时</div></div>
-      <div class="kv"><div class="v">${fmt(w.today.tokens)}</div><div class="k">今日 · ${w.today.msgs} 次回复</div></div>
       <div class="kv"><div class="v">${fmt(w.d7.tokens)}</div><div class="k">近 7 天</div></div>
+      <div class="kv"><div class="v">${fmt(w.today.tokens)}</div><div class="k">今日 · ${w.today.msgs} 次回复</div></div>
       <div class="kv"><div class="v">${fmt(w.today.cacheRead)}</div><div class="k">今日缓存读取</div></div>
     </div>
     <div class="card chart-card">
@@ -291,10 +299,14 @@ function sortedSessions() {
     (STATUS[a.status]?.order ?? 9) - (STATUS[b.status]?.order ?? 9) || b.updatedAt - a.updatedAt);
 }
 
+function activeSessions() {
+  return sortedSessions().filter(s => ['attention', 'running'].includes(s.status));
+}
+
 function renderSessions() {
-  const list = sortedSessions();
-  $('#sessions').innerHTML = list.length ? list.map(s => {
-    const st = STATUS[s.status] || STATUS.idle;
+  const active = activeSessions();
+  $('#sessions').innerHTML = active.length ? active.map(s => {
+    const st = STATUS[s.status] || STATUS.running;
     const bits = [];
     if (s.status === 'running' && s.tool) bits.push(`正在用 ${esc(s.tool)}`);
     if (s.status === 'running' && s.turnStartedAt) bits.push(`已 ${dur(Date.now() - s.turnStartedAt)}`);
@@ -305,19 +317,18 @@ function renderSessions() {
       <span class="proj">${esc(s.project || s.id)}</span><span class="pill ${esc(s.status)}">${st.icon} ${st.label}</span></div>
       ${s.status === 'attention' && s.note ? `<div class="note">${esc(s.note)}</div>` : ''}
       <div class="meta">${bits.join(' · ')}</div><div class="meta">${esc(s.device || '')}</div></div>`;
-  }).join('') : '<div class="blank">暂时没有会话<br><span class="small">电脑上启动 Claude Code 或 Antigravity 后会出现在这里</span></div>';
+  }).join('') : '<div class="blank">当前没有进行中的任务<br><span class="small">只显示正在运行或需要你处理的会话</span></div>';
 
-  $('#feed').innerHTML = (state.feed || []).slice(0, 30).map(f =>
+  $('#feed').innerHTML = (state.feed || []).slice(0, 15).map(f =>
     `<li><time>${hhmm(f.t)}</time><i class="swatch" style="background:${srcColor(f.source)}"></i>
       <span>${esc(f.project || NAMES[f.source] || '')} · ${esc(EVENT_LABEL[f.event] || f.event)}${f.tool ? ' ' + esc(f.tool) : ''}</span></li>`).join('')
     || '<li class="muted">暂无</li>';
 
-  const active = list.filter(s => ['attention', 'running', 'done'].includes(s.status)).slice(0, 3);
-  $('#ovSessions').innerHTML = active.map(s => {
+  $('#ovSessions').innerHTML = active.slice(0, 3).map(s => {
     const st = STATUS[s.status];
     return `<div class="ov-sess"><span class="pill ${s.status}" style="margin:0">${st.icon} ${st.label}</span>
       <span class="p">${esc(s.project || s.id)}</span><span class="s">${s.status === 'running' && s.tool ? esc(s.tool) : ago(s.updatedAt)}</span></div>`;
-  }).join('') || '<div class="muted small">没有进行中的会话</div>';
+  }).join('') || '<div class="muted small">当前空闲</div>';
 }
 
 function renderSettingsInfo() {

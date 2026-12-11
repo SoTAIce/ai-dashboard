@@ -353,9 +353,9 @@ function runSetup() {
 
 async function runTest() {
   console.log(`服务器：${CFG.server || '(未配置)'}  设备名：${CFG.device}`);
-  await post('/api/event', { source: 'claude', event: 'Notification', session_id: 'connection-test',
-    cwd: path.join(HOME, '看板连接测试'), message: '来自采集器的测试消息' }, 5000);
-  console.log('连接成功，手机看板的「进度」页应出现一条测试会话。');
+  const r = await fetch(`${CFG.server}/api/health`, { signal: AbortSignal.timeout(5000) });
+  if (!r.ok) throw new Error(`健康检查失败：${r.status}`);
+  console.log('连接成功，正在同步当前用量...');
   await runUsage(false);
 }
 

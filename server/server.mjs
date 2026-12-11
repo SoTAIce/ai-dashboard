@@ -17,8 +17,9 @@ const DATA_FILE = process.env.DATA_FILE || path.join(HERE, 'state.json');
 const WEB_DIR = path.resolve(process.env.WEB_DIR || path.join(HERE, '..', 'web'));
 const MAX_BODY = 512 * 1024;
 const FEED_MAX = 60;
-const IDLE_AFTER_MS = 30 * 60 * 1000;      // 30 分钟没动静视为空闲
-const DROP_AFTER_MS = 12 * 60 * 60 * 1000; // 结束/空闲 12 小时后移除
+const RUNNING_TIMEOUT_MS = 5 * 60 * 1000;   // 5 分钟没动静，运行中自动转空闲
+const ATTENTION_TIMEOUT_MS = 15 * 60 * 1000; // 15 分钟未处理，转空闲
+const DROP_AFTER_MS = 2 * 60 * 60 * 1000;   // 2 小时后移除旧记录
 
 if (!INGEST_TOKEN || !VIEW_TOKEN) {
   console.error('缺少 INGEST_TOKEN 或 VIEW_TOKEN，请先在 server/.env 里设置（见 .env.example）。');
@@ -80,7 +81,9 @@ function applyEvent(e) {
   s.events += 1;
   const wasRunning = s.status === 'running';
   if (STATUS_BY_EVENT[event]) s.status = STATUS_BY_EVENT[event];
-  if (event === 'PreToolUse' || event === 'BeforeTool' || (event === 'PostToolUse' && e.tool)) s.tool = str(e.tool, 80);
+  if (event === 'PreToolUse' || event === 'BeforeTool') s.tool = str(e.tool, 80);
+  else if (event === 'PostToolUse' && source === 'gemini' && e.tool) s.tool = str(e.tool, 80);
+  else if (event === 'PostToolUse' || event === 'AfterTool') s.tool = undefined;
   if (event === 'Stop' || event === 'AfterAgent' || event === 'UserPromptSubmit' || event === 'BeforeAgent' || event === 'PreInvocation') s.tool = undefined;
   if (event === 'UserPromptSubmit' || event === 'BeforeAgent' || (event === 'PreInvocation' && !wasRunning)) s.turnStartedAt = now;
   if (event === 'Notification') s.note = str(e.message, 160);
@@ -96,8 +99,9 @@ function prune() {
   const now = Date.now();
   for (const [k, s] of Object.entries(state.sessions)) {
     const age = now - s.updatedAt;
-    if (age > DROP_AFTER_MS) delete state.sessions[k];
-    else if (age > IDLE_AFTER_MS && s.status !== 'ended') s.status = 'idle';
+    if (s.id === 'connection-test' || age > DROP_AFTER_MS) delete state.sessions[k];
+    else if (s.status === 'running' && age > RUNNING_TIMEOUT_MS) s.status = 'idle';
+    else if (s.status === 'attention' && age > ATTENTION_TIMEOUT_MS) s.status = 'idle';
   }
 }
 
