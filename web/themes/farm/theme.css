@@ -42,9 +42,15 @@
 
 /* ---------- 压在天空上的文字：奶油色 + 像素硬描边 ---------- */
 [data-fx=farm] .clock {
-  font-family: var(--pixfont); font-weight: 800; letter-spacing: -.06em; color: var(--cream); font-size: min(24vh, 11.5vw);
+  font-family: var(--pixfont); font-weight: 800; letter-spacing: -.06em; color: var(--cream); font-size: clamp(2.1rem, min(18vh, 8.2vw), 9.5vw);
   text-shadow: 4px 4px 0 var(--wood-dark), -2px -2px 0 var(--wood-dark), 2px -2px 0 var(--wood-dark), -2px 2px 0 var(--wood-dark);
 }
+[data-fx=farm] .avatar-frame, [data-fx=farm] .us-av, [data-fx=farm] .alert-av {
+  border-radius: 0; border: 4px solid var(--wood); box-shadow: inset 0 0 0 2px var(--paper-edge), 4px 4px 0 rgba(90,52,24,.35);
+}
+[data-fx=farm] .avatar-frame img, [data-fx=farm] .us-av img, [data-fx=farm] .alert-av img { image-rendering: pixelated; }
+[data-fx=farm] .q-chip { border-radius: 0; border: 2px solid var(--wood); background: var(--cream); font-family: var(--pixfont); font-weight: 700; }
+[data-fx=farm] .alert-card { border-color: var(--critical); }
 @media (orientation: portrait) { [data-fx=farm] .clock { font-size: 20vw; } }
 [data-fx=farm] .date,
 [data-fx=farm] .sessions-wrap > .eyebrow,
@@ -60,7 +66,7 @@
 }
 
 /* ---------- 日晷：太阳/月亮按真实时间走过天空 ---------- */
-.fm-dial { position: relative; width: min(46vh, 230px); height: min(11vh, 54px); margin: 0 0 6px 6px; }
+.fm-dial { position: relative; width: min(36vh, 190px); height: min(9vh, 46px); margin: 0 0 6px 4px; }
 .fm-dial .arc { position: absolute; inset: 0; border: 3px dashed rgba(255,251,234,.75); border-bottom: 0; border-radius: 50% 50% 0 0 / 100% 100% 0 0; }
 .fm-dial .orb {
   position: absolute; width: 22px; height: 22px; left: calc(var(--fm-x, .5) * 100%); top: calc(var(--fm-y, 0) * 100%);

@@ -18,7 +18,12 @@ const THEMES = {
             series: { claude: '#d9661c', gemini: '#2f78c4' }, good: '#4d9a26', warning: '#c98a12', critical: '#c0392b' },
 };
 const STATUS_DEFAULTS = { good: '#0aac23', warning: '#fbb315', critical: '#dc3c3d' };
-const DEFAULTS = { theme: 'night', accent: '', scale: 1, budgetClaude: '', budgetGemini: '', wake: true, autoCycle: false, cycleSec: 20, dimNight: false, range: {} };
+const DEFAULTS = {
+  theme: 'night', accent: '', scale: 1,
+  budgetClaude: '', budgetClaude7d: '', budgetGemini: '', budgetGemini7d: '',
+  usageWin: 'h5', alertSound: true,
+  wake: true, autoCycle: false, cycleSec: 20, dimNight: false, range: {},
+};
 const settings = { ...DEFAULTS, ...JSON.parse(localStorage.getItem('aid_settings') || '{}') };
 settings.range ||= {};
 const saveSettings = () => localStorage.setItem('aid_settings', JSON.stringify(settings));
@@ -90,6 +95,13 @@ function dur(ms) {
 const toMs = v => (typeof v === 'number' ? (v < 1e12 ? v * 1000 : v) : Date.parse(v) || null);
 const NAMES = { claude: 'Claude', gemini: 'Antigravity' };
 const vh = () => window.innerHeight;
+function avatarFor(source) {
+  const fx = THEMES[settings.theme]?.fx || '';
+  const name = source === 'claude' ? 'claude' : 'agy';
+  if (fx === 'farm') return `themes/farm/${name}.png`;
+  if (fx === 'cyber') return `themes/cyber/${name}.png`;
+  return `avatars/${name}.png`;
+}
 
 // ===== 组件 =====
 function flagFor(pct) {
@@ -173,110 +185,119 @@ const hourLabel = (t, short) => short ? `${new Date(t).getHours()}时` : `${hhmm
 const dayLabel = (t, short) => short ? mmdd(t) : new Date(t).toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'short' });
 
 // ===== 额度 =====
+function makeRow(label, pct, resetText, estimated) {
+  const left = Math.max(0, Math.round(100 - pct));
+  return { label: estimated ? `${label}（估算）` : label, pct, left, right: `剩 ${left}%${resetText ? ' · ' + resetText : ''}` };
+}
 function quota(source) {
   const u = state.usage?.[source];
   const rl = state.limits?.[source]?.rate_limits;
-  const rows = [];
+  let h5 = null, d7 = null;
   if (rl?.five_hour?.used_percentage != null) {
-    const pct = rl.five_hour.used_percentage;
-    const left = Math.max(0, Math.round(100 - pct));
     const r = toMs(rl.five_hour.resets_at);
-    rows.push({ label: '5 小时额度', pct, left, right: `剩 ${left}%${r ? ' · ' + hhmm(r) + ' 重置' : ''}` });
+    h5 = makeRow('5 小时额度', rl.five_hour.used_percentage, r ? `${hhmm(r)} 重置` : '', false);
+  } else if (u) {
+    const bud = Number(source === 'claude' ? settings.budgetClaude : settings.budgetGemini);
+    if (bud > 0) {
+      const b = source === 'claude' ? u.block : null;
+      const val = b?.tokens ?? u.windows.h5.tokens ?? 0;
+      h5 = makeRow('5 小时', val / bud * 100, b ? `${hhmm(b.end)} 重置` : '', true);
+    }
   }
   if (rl?.seven_day?.used_percentage != null) {
-    const pct = rl.seven_day.used_percentage;
-    const left = Math.max(0, Math.round(100 - pct));
     const r = toMs(rl.seven_day.resets_at);
-    rows.push({ label: '7 天额度', pct, left, right: `剩 ${left}%${r ? ' · ' + mmdd(r) + ' 重置' : ''}` });
+    d7 = makeRow('7 天额度', rl.seven_day.used_percentage, r ? `${mmdd(r)} 重置` : '', false);
+  } else if (u) {
+    const bud7 = Number(source === 'claude' ? settings.budgetClaude7d : settings.budgetGemini7d);
+    if (bud7 > 0) d7 = makeRow('7 天', (u.windows.d7.tokens || 0) / bud7 * 100, '', true);
   }
-  if (!rows.length && u) {
-    if (source === 'claude' && Number(settings.budgetClaude) > 0) {
-      const b = u.block;
-      const pct = (b?.tokens || u.windows.h5.tokens || 0) / settings.budgetClaude * 100;
-      const left = Math.max(0, Math.round(100 - pct));
-      rows.push({ label: '5 小时（估算）', pct, left, right: `剩 ${left}%${b ? ' · ' + hhmm(b.end) + ' 重置' : ''}` });
-    }
-    if (source === 'gemini' && Number(settings.budgetGemini) > 0) {
-      const pct = (u.windows.h5.tokens || 0) / settings.budgetGemini * 100;
-      const left = Math.max(0, Math.round(100 - pct));
-      rows.push({ label: '5 小时（估算）', pct, left, right: `剩 ${left}%` });
-    }
-  }
-  return { u, rows, color: `var(--${source})` };
-}
-function headline(source, u) {
-  if (source === 'claude' && u?.block) return { v: u.block.tokens, cap: `5 小时窗口 · ${hhmm(u.block.end)} 重置` };
-  return { v: u?.windows?.h5?.tokens, cap: '近 5 小时 tokens' };
+  return { u, h5, d7, color: `var(--${source})` };
 }
 
 // ===== 渲染 =====
 let state = {};
 
 function renderOverviewProvider(source) {
-  const { u, rows, color } = quota(source);
+  const { u, h5, d7, color } = quota(source);
   const el = document.getElementById(source === 'claude' ? 'ovClaude' : 'ovGemini');
-  const size = Math.round(Math.min(vh() * 0.46, (el.clientWidth || 300) * 0.62));
-  let main;
-  if (rows.length) main = `${ring(rows[0].pct, color, size, rows[0].right || rows[0].label)}${flagFor(rows[0].pct)}`;
-  else {
-    const h = headline(source, u);
-    main = `<div style="align-self:stretch"><div class="bignum" style="font-size:${size * 0.3}px">${fmt(h.v)}</div><div class="muted small" style="margin-top:.6em">${esc(h.cap)}</div>
-      ${u ? `<div class="mini">${chartSlot(`ov-${source}`, u.hourly, color, hourLabel, 6)}</div>` : ''}</div>`;
-  }
-  const second = rows[1]
-    ? `<div class="kv"><div class="v">剩 ${rows[1].left}%</div><div class="k">${esc(rows[1].label)}</div></div>` : '';
+  const busy = activeSessions().some(s => s.source === source);
+  const chips = [
+    h5 ? `<span class="q-chip" style="--c:${color}">5h 剩 ${h5.left}%</span>` : '',
+    d7 ? `<span class="q-chip" style="--c:${color}">7d 剩 ${d7.left}%</span>` : '',
+  ].filter(Boolean).join('');
+  el.style.setProperty('--c', color);
   el.innerHTML = `<div class="head"><i class="swatch" style="background:${color}"></i><span class="name">${NAMES[source]}</span>
-      <span class="sub">${u ? ago(u.updatedAt) : '暂无数据'}</span></div>
-    ${main}
-    <div class="foot">${second}
+      <span class="sub">${busy ? '工作中' : (u ? ago(u.updatedAt) : '暂无数据')}</span></div>
+    <div class="avatar-stage">
+      <div class="avatar-frame ${busy ? 'busy' : ''}" style="--c:${color}">
+        <img src="${avatarFor(source)}" alt="${NAMES[source]}">
+      </div>
+    </div>
+    ${chips ? `<div class="ov-quota-row">${chips}</div>` : (u?.models?.[0] ? `<div class="muted small" style="margin-bottom:4px">${esc(u.models[0].model)}</div>` : '')}
+    <div class="foot">
       <div class="kv"><div class="v">${fmt(u?.windows?.h5?.tokens)}</div><div class="k">近 5 小时</div></div>
       <div class="kv"><div class="v">${fmt(u?.windows?.d7?.tokens)}</div><div class="k">近 7 天</div></div></div>`;
 }
 
-function renderProviderPage(source) {
-  const el = document.getElementById(source === 'claude' ? 'pgClaude' : 'pgGemini');
-  const { u, rows, color } = quota(source);
+function renderUsageProvider(source) {
+  const el = document.getElementById(source === 'claude' ? 'usClaude' : 'usGemini');
+  const { u, h5, d7, color } = quota(source);
+  const win = settings.usageWin === 'd7' ? 'd7' : 'h5';
+  const row = win === 'd7' ? d7 : h5;
+  el.style.setProperty('--c', color);
   if (!u) {
     el.innerHTML = `<div class="empty-state"><div><div class="eyebrow">${NAMES[source]}</div>
-      还没有收到用量数据<br><span class="small">在电脑上运行 <code>node agent.mjs usage</code> 试试</span></div></div>`;
+      还没有收到用量数据<br><span class="small">在电脑上运行 <code>node agent.mjs test</code> 试试</span></div></div>`;
     return;
   }
   const w = u.windows;
-  const size = Math.round(Math.min(vh() * 0.5, 210));
+  const size = Math.round(Math.min(vh() * 0.28, 128));
   let gauge;
-  if (rows.length) gauge = `${ring(rows[0].pct, color, size, rows[0].label)}<div class="muted small">${esc(rows[0].right)} ${flagFor(rows[0].pct)}</div>`;
-  else {
-    const h = headline(source, u);
-    gauge = `<div style="text-align:center"><div class="bignum" style="font-size:${size * 0.28}px">${fmt(h.v)}</div>
-      <div class="muted small" style="margin-top:.6em">${esc(h.cap)}</div><div class="muted small" style="margin-top:.4em">在设置里填额度参考值可显示百分比</div></div>`;
+  if (row) {
+    gauge = `${ring(row.pct, color, size, win === 'd7' ? '7天已用' : '5h已用')}
+      <div class="us-num-wrap">
+        <div class="bignum" style="font-size:1.9em">${fmt(win === 'd7' ? w.d7.tokens : (source === 'claude' && u.block ? u.block.tokens : w.h5.tokens))}</div>
+        <div class="muted small" style="margin-top:4px">${esc(row.right)} ${flagFor(row.pct)}</div>
+      </div>`;
+  } else {
+    const val = win === 'd7' ? w.d7.tokens : (source === 'claude' && u.block ? u.block.tokens : w.h5.tokens);
+    const cap = win === 'd7' ? '近 7 天实际 tokens' : (source === 'claude' && u.block ? `5 小时窗口 · ${hhmm(u.block.end)} 重置` : '近 5 小时实际 tokens');
+    gauge = `<div class="us-num-wrap">
+      <div class="bignum" style="font-size:clamp(1.8rem, 7vh, 2.8rem)">${fmt(val)}</div>
+      <div class="muted small" style="margin-top:4px">${esc(cap)}</div>
+    </div>`;
   }
-  const extra = rows[1] ? linear(rows[1].label, rows[1].pct, rows[1].right, color)
-    : (u.models[0] ? `<div class="lin muted small" style="text-align:center">今日主要模型：${esc(u.models[0].model)}</div>` : '<div></div>');
-  const range = settings.range[source] || 'h24';
+  const chart = win === 'd7'
+    ? chartSlot(`ch-${source}`, u.daily, color, dayLabel, 1)
+    : chartSlot(`ch-${source}`, u.hourly, color, hourLabel, 4);
   el.innerHTML = `
-    <div class="card quota">
-      <div class="head"><i class="swatch" style="background:${color}"></i><span class="name">${NAMES[source]}</span>
-        <span class="sub">${ago(u.updatedAt)}</span></div>
-      ${gauge}${extra}
+    <div class="us-top">
+      <div class="us-av" style="--c:${color}"><img src="${avatarFor(source)}" alt="${NAMES[source]}"></div>
+      <div style="min-width:0;flex:1">
+        <div class="name">${NAMES[source]}</div>
+        <div class="muted small">${u.models?.[0] ? esc(u.models[0].model) + ' · ' : ''}${ago(u.updatedAt)}</div>
+      </div>
     </div>
-    <div class="card stats">
+    <div class="us-main">${gauge}</div>
+    <div class="us-sub-stats">
       <div class="kv"><div class="v">${fmt(w.h5.tokens)}</div><div class="k">近 5 小时</div></div>
       <div class="kv"><div class="v">${fmt(w.d7.tokens)}</div><div class="k">近 7 天</div></div>
-      <div class="kv"><div class="v">${fmt(w.today.tokens)}</div><div class="k">今日 · ${w.today.msgs} 次回复</div></div>
-      <div class="kv"><div class="v">${fmt(w.today.cacheRead)}</div><div class="k">今日缓存读取</div></div>
+      <div class="kv"><div class="v">${fmt(w.today.cacheRead)}</div><div class="k">今日缓存</div></div>
     </div>
-    <div class="card chart-card">
-      <div class="chart-head"><span class="eyebrow">token 用量</span>
-        <div class="seg" data-source="${source}">
-          <button class="${range === 'h24' ? 'on' : ''}" data-r="h24">24 小时</button>
-          <button class="${range === 'd7' ? 'on' : ''}" data-r="d7">7 天</button></div></div>
-      ${range === 'h24' ? chartSlot(`ch-${source}`, u.hourly, color, hourLabel, 4) : chartSlot(`ch-${source}`, u.daily, color, dayLabel, 1)}
-    </div>`;
+    <div class="us-chart-wrap">${chart}</div>`;
 }
-document.addEventListener('click', e => {
-  const b = e.target.closest('.seg button'); if (!b) return;
-  settings.range[b.parentElement.dataset.source] = b.dataset.r; saveSettings(); render();
+
+function renderUsagePage() {
+  $('#usageWin')?.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.w === (settings.usageWin || 'h5')));
+  renderUsageProvider('claude');
+  renderUsageProvider('gemini');
+}
+$('#usageWin')?.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  settings.usageWin = b.dataset.w; saveSettings(); render();
 });
+$('#ovClaude')?.addEventListener('click', () => goTo(1));
+$('#ovGemini')?.addEventListener('click', () => goTo(1));
 
 const STATUS = {
   attention: { icon: '⚠', label: '需要你处理', order: 0, c: 'var(--warning)' },
@@ -330,7 +351,69 @@ function renderSessions() {
       <span class="p">${esc(s.project || s.id)}</span><span class="s">${s.status === 'running' && s.tool ? esc(s.tool) : ago(s.updatedAt)}</span></div>`;
   }).join('') || '<div class="muted small">当前空闲</div>';
   if (detailKey) maybeRefreshDetail();
+  checkAttentionAlert();
 }
+
+// ===== 需要确认强提醒（弹窗 + Web Audio 提示音 + 震动） =====
+let audioCtx = null, alertSession = null, alertPreview = false;
+const dismissedAlerts = new Map(), chimedAlerts = new Map();
+function playAlertTone() {
+  if (!settings.alertSound) return;
+  try { navigator.vibrate?.([220, 100, 220, 100, 320]); } catch {}
+  try {
+    audioCtx ||= new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    const now = audioCtx.currentTime;
+    [[880, 0, .14], [1174.66, .16, .22]].forEach(([freq, off, durSec]) => {
+      const osc = audioCtx.createOscillator(), gain = audioCtx.createGain();
+      osc.type = 'triangle'; osc.frequency.setValueAtTime(freq, now + off);
+      gain.gain.setValueAtTime(.001, now + off);
+      gain.gain.exponentialRampToValueAtTime(.18, now + off + .02);
+      gain.gain.exponentialRampToValueAtTime(.001, now + off + durSec);
+      osc.connect(gain); gain.connect(audioCtx.destination);
+      osc.start(now + off); osc.stop(now + off + durSec + .02);
+    });
+  } catch {}
+}
+function showAlert(s, isPreview = false) {
+  alertSession = s; alertPreview = isPreview;
+  $('#alertAvatar').innerHTML = `<img src="${avatarFor(s.source)}" alt="">`;
+  $('#alertProj').textContent = s.project || s.id || 'AI 会话';
+  $('#alertSub').textContent = `${NAMES[s.source] || 'AI'}${s.model ? ' · ' + s.model : ''} · ${isPreview ? '提醒预览' : ago(s.updatedAt)}`;
+  $('#alertMsg').textContent = s.note || '正在等待你的确认或输入，请回电脑处理。';
+  $('#alertOpen').hidden = isPreview;
+  $('#alertOverlay').hidden = false;
+}
+function hideAlert(remember = false) {
+  if (remember && alertSession && !alertPreview) dismissedAlerts.set(alertSession.key, alertSession.updatedAt);
+  alertSession = null; alertPreview = false;
+  $('#alertOverlay').hidden = true;
+}
+function checkAttentionAlert() {
+  if (alertPreview) return;
+  const s = activeSessions().find(x => x.status === 'attention');
+  if (!s) { if (alertSession) hideAlert(false); return; }
+  if (dismissedAlerts.get(s.key) === s.updatedAt) return;
+  showAlert(s, false);
+  if (chimedAlerts.get(s.key) !== s.updatedAt) {
+    chimedAlerts.set(s.key, s.updatedAt);
+    playAlertTone();
+  }
+}
+$('#alertOpen')?.addEventListener('click', () => {
+  const k = alertSession?.key;
+  hideAlert(true);
+  if (k) openDetail(k);
+});
+$('#alertDismiss')?.addEventListener('click', () => hideAlert(true));
+$('#alertOverlay')?.addEventListener('click', e => { if (e.target === $('#alertOverlay')) hideAlert(true); });
+$('#testAlert')?.addEventListener('click', () => {
+  showAlert({ key: '__preview', source: 'claude', project: 'ai-dashboard', model: 'Claude', note: '示例：即将执行敏感命令或等待你的确认（点击「我知道了」关闭）', updatedAt: Date.now() }, true);
+  playAlertTone();
+});
+document.addEventListener('pointerdown', () => {
+  if (audioCtx?.state === 'suspended') audioCtx.resume().catch(() => {});
+}, { passive: true });
 
 // ===== 会话详情弹窗 =====
 let detailKey = null, detailUpdated = 0;
@@ -388,8 +471,7 @@ function renderSettingsInfo() {
 function render() {
   renderOverviewProvider('claude');
   renderOverviewProvider('gemini');
-  renderProviderPage('claude');
-  renderProviderPage('gemini');
+  renderUsagePage();
   renderSessions();
   renderSettingsInfo();
   requestAnimationFrame(() => { drawCharts(); document.dispatchEvent(new Event('aid:render')); });
@@ -438,7 +520,7 @@ let lastTouch = Date.now(), lastCycle = Date.now();
 ['pointerdown', 'scroll'].forEach(ev => pager.addEventListener(ev, () => { lastTouch = Date.now(); }, { passive: true }));
 setInterval(() => {
   const every = Math.max(5, Number(settings.cycleSec) || 20) * 1000;
-  if (!settings.autoCycle || detailKey || Date.now() - lastTouch < 60000 || Date.now() - lastCycle < every) return;
+  if (!settings.autoCycle || detailKey || alertSession || Date.now() - lastTouch < 60000 || Date.now() - lastCycle < every) return;
   lastCycle = Date.now();
   goTo((current + 1) % (pages.length - 1)); // 自动翻页不经过「设置」页
 }, 1000);
@@ -479,11 +561,11 @@ function buildSettings() {
   $('#accentReset').onclick = () => { settings.accent = ''; saveSettings(); applyTheme(); buildSettings(); };
   $('#scale').value = settings.scale;
   $('#scale').oninput = e => { settings.scale = Number(e.target.value); saveSettings(); applyTheme(); };
-  for (const id of ['budgetClaude', 'budgetGemini', 'cycleSec']) {
+  for (const id of ['budgetClaude', 'budgetClaude7d', 'budgetGemini', 'budgetGemini7d', 'cycleSec']) {
     $('#' + id).value = settings[id];
     $('#' + id).onchange = e => { settings[id] = e.target.value; saveSettings(); render(); };
   }
-  for (const id of ['wake', 'autoCycle', 'dimNight']) {
+  for (const id of ['wake', 'alertSound', 'autoCycle', 'dimNight']) {
     $('#' + id).checked = !!settings[id];
     $('#' + id).onchange = e => { settings[id] = e.target.checked; saveSettings(); updateWake(); tick(); };
   }

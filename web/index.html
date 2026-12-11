@@ -18,7 +18,7 @@
 </nav>
 
 <main class="pager" id="pager">
-  <!-- 1 总览 -->
+  <!-- 1 总览（时钟 + 专属形象与实际用量） -->
   <section class="page overview" data-title="总览">
     <div class="ov-time">
       <div class="clock" id="clock">--:--</div>
@@ -29,13 +29,22 @@
     <div class="card ov-provider" id="ovGemini"></div>
   </section>
 
-  <!-- 2 Claude -->
-  <section class="page provider" data-title="Claude" id="pgClaude"></section>
+  <!-- 2 用量（唯一 Token 用量统计页，支持 5h / 7d 切换） -->
+  <section class="page usage-page" data-title="用量">
+    <div class="usage-bar">
+      <span class="eyebrow" style="margin:0">Token 用量统计</span>
+      <div class="seg" id="usageWin">
+        <button data-w="h5">5 小时</button>
+        <button data-w="d7">7 天</button>
+      </div>
+    </div>
+    <div class="usage-grid">
+      <div class="card us-card" id="usClaude"></div>
+      <div class="card us-card" id="usGemini"></div>
+    </div>
+  </section>
 
-  <!-- 3 Antigravity -->
-  <section class="page provider" data-title="Antigravity" id="pgGemini"></section>
-
-  <!-- 4 进度 -->
+  <!-- 3 进度 -->
   <section class="page progress" data-title="进度">
     <div class="sessions-wrap">
       <div class="eyebrow">会话进度</div>
@@ -58,13 +67,14 @@
     <div class="col">
       <div class="card">
         <div class="eyebrow">额度参考值（可选）</div>
-        <p class="muted small">拿到 Claude Code 的官方百分比时直接用官方值；否则按这里的参考值估算。留空只显示 token 数。</p>
-        <label class="row"><span class="lbl">Claude 每 5 小时</span><input type="number" id="budgetClaude" inputmode="numeric" placeholder="如 5000000"></label>
-        <label class="row"><span class="lbl">Antigravity 每 5 小时</span><input type="number" id="budgetGemini" inputmode="numeric" placeholder="如 3000000"></label>
+        <p class="muted small">Claude Code 重启并启用本脚本状态栏后会自动显示官方 5h / 7d 百分比；未收到官方值（或 Antigravity）时按此处估算，留空只显示实际 token。</p>
+        <label class="row"><span class="lbl">Claude 5h / 7d</span><input type="number" id="budgetClaude" inputmode="numeric" placeholder="5h 如 5000000" class="mid"><input type="number" id="budgetClaude7d" inputmode="numeric" placeholder="7d 如 50000000" class="mid"></label>
+        <label class="row"><span class="lbl">Antigravity 5h / 7d</span><input type="number" id="budgetGemini" inputmode="numeric" placeholder="5h 如 3000000" class="mid"><input type="number" id="budgetGemini7d" inputmode="numeric" placeholder="7d 如 30000000" class="mid"></label>
       </div>
       <div class="card">
-        <div class="eyebrow">屏幕</div>
+        <div class="eyebrow">屏幕与提醒</div>
         <label class="row"><input type="checkbox" id="wake"> 保持屏幕常亮</label>
+        <label class="row"><input type="checkbox" id="alertSound"> 需要确认时弹窗 + 提示音与震动 <button class="ghost" id="testAlert" type="button">测试提醒</button></label>
         <label class="row"><input type="checkbox" id="autoCycle"> 每 <input type="number" id="cycleSec" min="5" max="600" class="short"> 秒自动翻页</label>
         <label class="row"><input type="checkbox" id="dimNight"> 夜间（23:00–7:00）调暗</label>
         <label class="row"><button class="ghost" id="fullscreen">全屏并锁定横屏</button></label>
@@ -88,6 +98,24 @@
       <button class="ghost" id="detailClose">关闭</button>
     </div>
     <div class="modal-body" id="detailBody"></div>
+  </div>
+</div>
+
+<div class="modal alert-modal" id="alertOverlay" hidden>
+  <div class="card alert-card">
+    <div class="alert-top">
+      <div class="alert-av" id="alertAvatar"></div>
+      <div class="alert-info">
+        <div class="eyebrow alert-tag">⚠ 需要你确认</div>
+        <div class="alert-proj" id="alertProj"></div>
+        <div class="alert-sub" id="alertSub"></div>
+      </div>
+    </div>
+    <div class="alert-msg" id="alertMsg"></div>
+    <div class="alert-actions">
+      <button id="alertOpen">查看对话详情</button>
+      <button class="ghost" id="alertDismiss">我知道了</button>
+    </div>
   </div>
 </div>
 
