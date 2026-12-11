@@ -55,9 +55,10 @@ const STATUS_BY_EVENT = {
   SessionStart: 'waiting', UserPromptSubmit: 'running', PreToolUse: 'running',
   PostToolUse: 'running', Notification: 'attention', Stop: 'done', SubagentStop: 'running',
   SessionEnd: 'ended', PreCompact: 'running',
-  // Gemini CLI
+  // Gemini CLI / Antigravity
   BeforeAgent: 'running', AfterAgent: 'done', BeforeTool: 'running', AfterTool: 'running',
   BeforeModel: 'running', AfterModel: 'running',
+  PreInvocation: 'running', PostInvocation: 'running',
 };
 
 const str = (v, n = 200) => (typeof v === 'string' ? v.slice(0, n) : undefined);
@@ -77,10 +78,11 @@ function applyEvent(e) {
   s.lastEvent = event;
   s.updatedAt = now;
   s.events += 1;
+  const wasRunning = s.status === 'running';
   if (STATUS_BY_EVENT[event]) s.status = STATUS_BY_EVENT[event];
-  if (event === 'PreToolUse' || event === 'BeforeTool') s.tool = str(e.tool, 80);
-  if (event === 'Stop' || event === 'AfterAgent' || event === 'UserPromptSubmit' || event === 'BeforeAgent') s.tool = undefined;
-  if (event === 'UserPromptSubmit' || event === 'BeforeAgent') s.turnStartedAt = now;
+  if (event === 'PreToolUse' || event === 'BeforeTool' || (event === 'PostToolUse' && e.tool)) s.tool = str(e.tool, 80);
+  if (event === 'Stop' || event === 'AfterAgent' || event === 'UserPromptSubmit' || event === 'BeforeAgent' || event === 'PreInvocation') s.tool = undefined;
+  if (event === 'UserPromptSubmit' || event === 'BeforeAgent' || (event === 'PreInvocation' && !wasRunning)) s.turnStartedAt = now;
   if (event === 'Notification') s.note = str(e.message, 160);
   else if (s.status !== 'attention') s.note = undefined;
   if (e.model) s.model = str(e.model, 80);

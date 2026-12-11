@@ -12,7 +12,7 @@ let currentPage = 0;
 // ---------- 开机画面 ----------
 function boot() {
   const lines = [
-    ['> 建立神经链接', 'OK'], ['> 同步 token 遥测数据', 'OK'], ['> CLAUDE 通道', 'ONLINE'], ['> GEMINI 通道', 'ONLINE'], ['> 载入 HUD', ''],
+    ['> 建立神经链接', 'OK'], ['> 同步 token 遥测数据', 'OK'], ['> CLAUDE 通道', 'ONLINE'], ['> ANTIGRAVITY 通道', 'ONLINE'], ['> 载入 HUD', ''],
   ];
   const box = el('div', 'cy-boot', lines.map(([t, ok]) => `<div class="ln">${t}${ok ? ` ..... <span class="ok">${ok}</span>` : ''}</div>`).join('') + '<div class="bar"><i></i></div>');
   document.body.appendChild(box);

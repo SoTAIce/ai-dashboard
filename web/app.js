@@ -88,7 +88,7 @@ function dur(ms) {
   return m < 60 ? `${m} 分钟` : `${Math.floor(m / 60)} 小时 ${m % 60} 分`;
 }
 const toMs = v => (typeof v === 'number' ? (v < 1e12 ? v * 1000 : v) : Date.parse(v) || null);
-const NAMES = { claude: 'Claude', gemini: 'Gemini' };
+const NAMES = { claude: 'Claude', gemini: 'Antigravity' };
 const vh = () => window.innerHeight;
 
 // ===== 组件 =====
@@ -282,6 +282,7 @@ const EVENT_LABEL = {
   SessionStart: '开始会话', UserPromptSubmit: '收到新指令', PreToolUse: '调用工具', PostToolUse: '工具完成',
   Notification: '需要你处理', Stop: '本轮完成', SessionEnd: '会话结束', SubagentStop: '子任务完成', PreCompact: '压缩上下文',
   BeforeAgent: '收到新指令', AfterAgent: '本轮完成', BeforeTool: '调用工具', AfterTool: '工具完成',
+  PreInvocation: '思考中', PostInvocation: '处理完成',
 };
 const srcColor = s => `var(--${s === 'gemini' ? 'gemini' : 'claude'})`;
 
@@ -304,7 +305,7 @@ function renderSessions() {
       <span class="proj">${esc(s.project || s.id)}</span><span class="pill ${esc(s.status)}">${st.icon} ${st.label}</span></div>
       ${s.status === 'attention' && s.note ? `<div class="note">${esc(s.note)}</div>` : ''}
       <div class="meta">${bits.join(' · ')}</div><div class="meta">${esc(s.device || '')}</div></div>`;
-  }).join('') : '<div class="blank">暂时没有会话<br><span class="small">电脑上启动 Claude Code 或 Gemini CLI 后会出现在这里</span></div>';
+  }).join('') : '<div class="blank">暂时没有会话<br><span class="small">电脑上启动 Claude Code 或 Antigravity 后会出现在这里</span></div>';
 
   $('#feed').innerHTML = (state.feed || []).slice(0, 30).map(f =>
     `<li><time>${hhmm(f.t)}</time><i class="swatch" style="background:${srcColor(f.source)}"></i>

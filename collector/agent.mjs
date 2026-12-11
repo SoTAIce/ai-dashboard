@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-// AI 看板采集器：装在你的电脑上，把 Claude Code / Gemini CLI 的进度和用量推到你的服务器。
+// AI 看板采集器：装在你的电脑上，把 Claude Code / Antigravity 桌面端的进度和用量推到你的服务器。
 // 零依赖，Node 18+。用法：
-//   node agent.mjs setup [--gemini]     写入 Claude Code（和 Gemini CLI）的 hooks 配置
+//   node agent.mjs setup                写入 Claude Code 和 Antigravity 的 hooks 配置
 //   node agent.mjs test                 测试与服务器的连接
 //   node agent.mjs usage [--watch]      统计用量并推送（--watch 每分钟一次）
-//   node agent.mjs hook claude|gemini   由 hooks 调用，不需要手动运行
+//   node agent.mjs hook claude|agy      由 hooks 调用，不需要手动运行
 //   node agent.mjs statusline           由 Claude Code 状态栏调用，顺便上报官方额度
 import fs from 'node:fs';
 import os from 'node:os';
@@ -28,6 +28,8 @@ function loadConfig() {
     device: process.env.AID_DEVICE || cfg.device || os.hostname(),
     claudeDir: cfg.claudeDir || path.join(HOME, '.claude'),
     geminiDir: cfg.geminiDir || path.join(HOME, '.gemini'),
+    agyDir: cfg.agyDir || path.join(HOME, '.gemini', 'antigravity'),
+    agyConfigDir: cfg.agyConfigDir || path.join(HOME, '.gemini', 'config'),
   };
 }
 const CFG = loadConfig();
@@ -75,19 +77,22 @@ function spawnUsageScan() {
 // ---------- hook ----------
 async function runHook(source) {
   const input = parse(await readStdin());
-  const event = input.hook_event_name || input.event || 'event';
+  const isAgy = source === 'agy';
+  const event = input.hookEventName || input.hook_event_name || input.event || 'event';
   try {
     await post('/api/event', {
-      source,
+      source: isAgy ? 'gemini' : source,
       event,
-      session_id: input.session_id,
-      cwd: input.cwd,
-      tool: input.tool_name,
+      session_id: input.conversationId || input.session_id,
+      cwd: input.cwd || input.workspacePaths?.[0],
+      tool: input.toolCall?.name || input.tool_name,
+      model: input.modelName || input.model,
       message: input.message,
     }, 1500);
   } catch { /* 永远不要因为看板影响正常工作 */ }
   const endOfTurn = ['Stop', 'AfterAgent', 'SessionEnd'].includes(event);
   if (endOfTurn ? !throttled('usage-end', 10_000) : !throttled('usage', 60_000)) spawnUsageScan();
+  if (isAgy) process.stdout.write('{}\n');
 }
 
 // ---------- statusline ----------
@@ -168,34 +173,35 @@ function scanClaude(cache) {
   return collect(cache, f => f.startsWith(root));
 }
 
-// Gemini CLI 会把会话存成 JSON（~/.gemini/tmp/<项目>/chats/*.json），里面的消息带 tokens 字段。
-// 不同版本格式略有差异，这里按字段名宽松匹配。
-function scanGemini(cache) {
-  const root = path.join(CFG.geminiDir, 'tmp');
+// Antigravity 桌面端会话日志：~/.gemini/antigravity/brain/<conversationId>/.system_generated/logs/transcript.jsonl
+function scanAntigravity(cache) {
+  const root = path.join(CFG.agyDir, 'brain');
   const cutoff = Date.now() - KEEP_MS;
-  const files = walk(root, p => /[\\/]chats[\\/].+\.json$/.test(p));
+  const files = walk(root, p => /[\\/]\.system_generated[\\/]logs[\\/]transcript\.jsonl$/.test(p));
   for (const f of files) {
     let st; try { st = fs.statSync(f); } catch { continue; }
     if (st.mtimeMs < cutoff) { delete cache.files[f]; continue; }
-    const c = cache.files[f];
-    if (c && c.mtime === st.mtimeMs) continue;
-    const entries = [];
-    const visit = (o, sid) => {
-      if (Array.isArray(o)) { o.forEach(x => visit(x, sid)); return; }
-      if (!o || typeof o !== 'object') return;
-      const t = o.tokens;
-      if (t && typeof t === 'object' && (t.input != null || t.output != null)) {
-        const ts = Date.parse(o.timestamp) || st.mtimeMs;
-        if (ts >= cutoff) {
-          entries.push([ts, o.model || '?', t.input || 0, (t.output || 0) + (t.thoughts || 0), 0, t.cached || 0,
-            `${sid}:${o.id || ts}`]);
-        }
-        return;
-      }
-      for (const v of Object.values(o)) if (v && typeof v === 'object') visit(v, o.sessionId || sid);
-    };
-    visit(parse(fs.readFileSync(f, 'utf8')), path.basename(f));
-    cache.files[f] = { mtime: st.mtimeMs, entries };
+    let c = cache.files[f];
+    if (!c || st.size < c.offset) c = cache.files[f] = { offset: 0, entries: [] };
+    if (st.size === c.offset) continue;
+    const fd = fs.openSync(f, 'r');
+    const buf = Buffer.alloc(st.size - c.offset);
+    fs.readSync(fd, buf, 0, buf.length, c.offset);
+    fs.closeSync(fd);
+    const lastNl = buf.lastIndexOf(10);
+    if (lastNl < 0) continue;
+    c.offset += lastNl + 1;
+    const convId = path.relative(root, f).split(/[\\/]/)[0] || path.basename(f);
+    for (const line of buf.subarray(0, lastNl).toString('utf8').split('\n')) {
+      if (!line.includes('"PLANNER_RESPONSE"')) continue;
+      const o = parse(line);
+      if (o.type !== 'PLANNER_RESPONSE') continue;
+      const ts = Date.parse(o.created_at);
+      if (!ts || ts < cutoff) continue;
+      const inp = o.input_tokens || 0, out = o.output_tokens || 0, cacheRead = o.cache_read_tokens || 0;
+      if (!inp && !out && !cacheRead) continue;
+      c.entries.push([ts, o.model || '?', inp, out, 0, cacheRead, `${convId}:${o.step_index ?? ts}`]);
+    }
   }
   return collect(cache, f => f.startsWith(root));
 }
@@ -268,16 +274,16 @@ async function runUsage(watch) {
   const once = async () => {
     const cache = loadCache();
     const claude = summarize(scanClaude(cache));
-    const gemini = summarize(scanGemini(cache));
+    const agy = summarize(scanAntigravity(cache));
     fs.writeFileSync(CACHE_FILE, JSON.stringify(cache));
     const results = [];
-    for (const [source, summary] of [['claude', claude], ['gemini', gemini]]) {
-      try { await post('/api/usage', { source, summary }, 5000); results.push(`${source} ✓`); }
-      catch (err) { results.push(`${source} ✗ ${err.message}`); }
+    for (const [source, label, summary] of [['claude', 'claude', claude], ['gemini', 'antigravity', agy]]) {
+      try { await post('/api/usage', { source, summary }, 5000); results.push(`${label} ✓`); }
+      catch (err) { results.push(`${label} ✗ ${err.message}`); }
     }
     if (process.stdout.isTTY || watch) {
       console.log(`[${new Date().toLocaleTimeString()}] Claude 今日 ${claude.windows.today.tokens.toLocaleString()} tokens，` +
-        `Gemini 今日 ${gemini.windows.today.tokens.toLocaleString()} tokens —— ${results.join('，')}`);
+        `Antigravity 今日 ${agy.windows.today.tokens.toLocaleString()} tokens —— ${results.join('，')}`);
     }
   };
   await once();
@@ -303,7 +309,7 @@ function addHooks(file, events, command, toolEvents) {
   return settings;
 }
 
-function runSetup(withGemini) {
+function runSetup() {
   const node = JSON.stringify(process.execPath);
   const me = JSON.stringify(SELF);
   if (!fs.existsSync(CONFIG_FILE)) {
@@ -326,15 +332,23 @@ function runSetup(withGemini) {
   fs.writeFileSync(claudeFile, JSON.stringify(cs, null, 2));
   console.log(`已写入 Claude Code hooks：${claudeFile}（原文件已备份）`);
 
-  if (withGemini) {
-    const geminiFile = path.join(CFG.geminiDir, 'settings.json');
-    const gs = addHooks(geminiFile,
-      ['SessionStart', 'BeforeAgent', 'AfterAgent', 'BeforeTool', 'AfterTool', 'Notification', 'SessionEnd'],
-      `${node} ${me} hook gemini`, ['BeforeTool', 'AfterTool']);
-    fs.writeFileSync(geminiFile, JSON.stringify(gs, null, 2));
-    console.log(`已写入 Gemini CLI hooks：${geminiFile}（原文件已备份）。需要 Gemini CLI 支持 hooks 的版本。`);
-  }
-  console.log('完成。重启 Claude Code / Gemini CLI 后生效。运行 `node agent.mjs test` 测试连接。');
+  const agyFile = path.join(CFG.agyConfigDir, 'hooks.json');
+  let ah = {};
+  if (fs.existsSync(agyFile)) {
+    ah = parse(fs.readFileSync(agyFile, 'utf8'));
+    fs.copyFileSync(agyFile, `${agyFile}.bak-${Date.now()}`);
+  } else fs.mkdirSync(path.dirname(agyFile), { recursive: true });
+  const agyCmd = `${node} ${me} hook agy`;
+  const h = { type: 'command', command: agyCmd, timeout: 5 };
+  ah['ai-dashboard'] = {
+    SessionStart: [h],
+    PreInvocation: [h],
+    PostToolUse: [{ matcher: '*', hooks: [h] }],
+    Stop: [h],
+  };
+  fs.writeFileSync(agyFile, JSON.stringify(ah, null, 2));
+  console.log(`已写入 Antigravity 全局 hooks：${agyFile}`);
+  console.log('完成。重启 Claude Code / Antigravity 后生效。运行 `node agent.mjs test` 测试连接。');
 }
 
 async function runTest() {
@@ -347,10 +361,10 @@ async function runTest() {
 
 const [cmd, arg] = process.argv.slice(2);
 const commands = {
-  hook: () => runHook(arg === 'gemini' ? 'gemini' : 'claude'),
+  hook: () => runHook(arg === 'agy' || arg === 'gemini' ? 'agy' : 'claude'),
   statusline: runStatusline,
   usage: () => runUsage(arg === '--watch'),
-  setup: () => runSetup(arg === '--gemini'),
+  setup: runSetup,
   test: runTest,
 };
 if (!commands[cmd]) {
