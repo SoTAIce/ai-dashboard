@@ -7,7 +7,7 @@
 ```
 
 - **五个页面，左右滑动**：总览 / Claude / Gemini / 会话进度 / 设置
-- **自定义主题**：6 套预设（墨夜、纯黑、森林、落日、纸白、海盐），可改强调色、字号
+- **自定义主题**：6 套配色预设（墨夜、纯黑、森林、落日、纸白、海盐）+ 2 套特效主题（2077 霓虹 HUD、田园像素农场），可改强调色、字号
 - **看板功能**：屏幕常亮、自动翻页、夜间调暗
 - **全部零依赖**：只需要 Node.js 18 以上，不用 `npm install`
 
@@ -107,6 +107,7 @@ node ~/ai-dashboard/agent.mjs test
 ## 自定义
 
 - **主题**：`web/app.js` 顶部的 `THEMES`，照着格式加一组颜色即可。
+- **特效主题**：在 `THEMES` 里加 `fx: '名字'`，再建 `web/themes/名字/` 放 `theme.css` 和 `theme.js`，选中时才加载。`theme.js` 导出 `{ mount, unmount, ring?, bar? }`：`ring` / `bar` 可以接管圆环和柱状图的绘制，`mount` 里可监听 `document` 上的 `aid:render`（每次重绘后）和 `aid:page`（翻页）事件。参考现成的 `themes/cyber/` 和 `themes/farm/`。
 - **页面**：`web/index.html` 里每个 `<section class="page">` 就是一页，增删即可，底部圆点会自动生成。
 - **样式**：`web/style.css` 顶部的 CSS 变量。
 

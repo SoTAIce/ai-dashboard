@@ -11,7 +11,13 @@ const THEMES = {
   dusk:   { name: '落日', mode: 'dark',  bg: '#18111a', card: '#221825', text: '#f3e6ef', muted: '#a8939f', border: '#3a2a38', accent: '#e24d8b' },
   paper:  { name: '纸白', mode: 'light', bg: '#f3efe8', card: '#fffdf9', text: '#1d1b18', muted: '#6f6a62', border: '#e4ded3', accent: '#f47230' },
   sea:    { name: '海盐', mode: 'light', bg: '#eaf0f6', card: '#ffffff', text: '#122030', muted: '#5a6878', border: '#d6e0ea', accent: '#257de0' },
+  // 特效主题：fx 指向 web/themes/<fx>/ 下的 theme.css + theme.js，选中时才加载
+  cyber:  { name: '2077', mode: 'dark', fx: 'cyber', bg: '#07070d', card: '#0d0e19', text: '#e6f6ff', muted: '#7d8ba6', border: '#262b44', accent: '#fcee0a',
+            series: { claude: '#fcee0a', gemini: '#00f0ff' }, good: '#00ff9f', warning: '#ff9e1b', critical: '#ff003c' },
+  farm:   { name: '田园', mode: 'light', fx: 'farm', bg: '#8fc6f2', card: '#f6e3b4', text: '#3d2412', muted: '#7a5634', border: '#8a4f24', accent: '#d9661c',
+            series: { claude: '#d9661c', gemini: '#2f78c4' }, good: '#4d9a26', warning: '#c98a12', critical: '#c0392b' },
 };
+const STATUS_DEFAULTS = { good: '#0aac23', warning: '#fbb315', critical: '#dc3c3d' };
 const DEFAULTS = { theme: 'night', accent: '', scale: 1, budgetClaude: '', budgetGemini: '', wake: true, autoCycle: false, cycleSec: 20, dimNight: false, range: {} };
 const settings = { ...DEFAULTS, ...JSON.parse(localStorage.getItem('aid_settings') || '{}') };
 settings.range ||= {};
@@ -19,16 +25,42 @@ const saveSettings = () => localStorage.setItem('aid_settings', JSON.stringify(s
 
 function applyTheme() {
   const t = THEMES[settings.theme] || THEMES.night;
-  const s = SERIES[t.mode];
+  const s = t.series || SERIES[t.mode];
   const root = document.documentElement.style;
+  for (const k of ['good', 'warning', 'critical']) root.setProperty(`--${k}`, t[k] || STATUS_DEFAULTS[k]);
   for (const k of ['bg', 'card', 'text', 'muted', 'border']) root.setProperty(`--${k}`, t[k]);
   root.setProperty('--accent', settings.accent || t.accent);
   root.setProperty('--claude', s.claude);
   root.setProperty('--gemini', s.gemini);
   root.setProperty('--scale', settings.scale);
-  root.setProperty('--warning-ink', t.mode === 'light' ? '#8a5a00' : '#fbb315'); // 浅色背景上黄字需要更深
+  root.setProperty('--warning-ink', t.mode === 'light' ? '#8a5a00' : (t.warning || '#fbb315')); // 浅色背景上黄字需要更深
   root.setProperty('color-scheme', t.mode);
   document.querySelector('meta[name=theme-color]').content = t.bg;
+  loadFx(t.fx);
+}
+
+// ===== 特效主题 =====
+// 主题模块 export default { mount(), unmount(), ring?(pct, color, size, caption), bar?(b) }
+// mount 后可监听 document 上的 'aid:render'（每次重绘后）和 'aid:page'（翻页，detail = 页码）。
+let FX = null, fxName = '';
+async function loadFx(name = '') {
+  if (name === fxName) return;
+  fxName = name;
+  try { FX?.unmount?.(); } catch (e) { console.error(e); }
+  FX = null;
+  document.getElementById('fx-css')?.remove();
+  document.documentElement.dataset.fx = name;
+  if (!name) { render(); return; }
+  const link = Object.assign(document.createElement('link'), { id: 'fx-css', rel: 'stylesheet', href: `themes/${name}/theme.css` });
+  document.head.appendChild(link);
+  try {
+    const mod = (await import(`./themes/${name}/theme.js`)).default;
+    if (fxName !== name) return; // 加载期间又换了主题
+    FX = mod;
+    FX.mount?.();
+  } catch (e) { console.error('主题特效加载失败', e); }
+  render();
+  document.dispatchEvent(new CustomEvent('aid:page', { detail: current }));
 }
 
 // ===== 工具函数 =====
@@ -66,6 +98,7 @@ function flagFor(pct) {
   return '';
 }
 function ring(pct, color, size, caption) {
+  if (FX?.ring) return FX.ring(pct, color, size, caption);
   const sw = Math.max(8, size * 0.075);
   const r = (size - sw) / 2, c = 2 * Math.PI * r;
   const p = Math.max(0, Math.min(100, pct));
@@ -104,9 +137,12 @@ function drawCharts() {
       <text class="axis" x="${W}" y="${top - 5}" text-anchor="end">${fmt(max)}</text>`;
     points.forEach((p, i) => {
       const x = i * slot + gap / 2, h = base - y(p.tokens), r = Math.min(4, bw / 2, h);
-      const d = h <= 0.5 ? '' : `M${x},${base}V${base - h + r}Q${x},${base - h} ${x + r},${base - h}H${x + bw - r}Q${x + bw},${base - h} ${x + bw},${base - h + r}V${base}Z`;
       out += `<rect class="hit" x="${i * slot}" y="0" width="${slot}" height="${H}" data-i="${i}"/>`;
-      out += `<path class="bar" d="${d}" fill="${color}"/>`;
+      if (FX?.bar) out += `<g class="bar">${FX.bar({ x, base, h, bw, color, i, n, top })}</g>`;
+      else {
+        const d = h <= 0.5 ? '' : `M${x},${base}V${base - h + r}Q${x},${base - h} ${x + r},${base - h}H${x + bw - r}Q${x + bw},${base - h} ${x + bw},${base - h + r}V${base}Z`;
+        out += `<path class="bar" d="${d}" fill="${color}"/>`;
+      }
       if (i % tickEvery === 0) out += `<text class="axis" x="${x + bw / 2}" y="${H - 4}" text-anchor="middle">${esc(labelFn(p.t, true))}</text>`;
     });
     el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="token 用量柱状图">${out}</svg>`;
@@ -264,7 +300,7 @@ function renderSessions() {
     if (s.model) bits.push(esc(s.model));
     if (s.contextPct != null) bits.push(`上下文 ${Math.round(s.contextPct)}%`);
     bits.push(ago(s.updatedAt));
-    return `<div class="card session" style="--c:${st.c}"><div class="top"><i class="swatch" style="background:${srcColor(s.source)}"></i>
+    return `<div class="card session" data-key="${esc(s.key)}" style="--c:${st.c}"><div class="top"><i class="swatch" style="background:${srcColor(s.source)}"></i>
       <span class="proj">${esc(s.project || s.id)}</span><span class="pill ${esc(s.status)}">${st.icon} ${st.label}</span></div>
       ${s.status === 'attention' && s.note ? `<div class="note">${esc(s.note)}</div>` : ''}
       <div class="meta">${bits.join(' · ')}</div><div class="meta">${esc(s.device || '')}</div></div>`;
@@ -295,7 +331,7 @@ function render() {
   renderProviderPage('gemini');
   renderSessions();
   renderSettingsInfo();
-  requestAnimationFrame(drawCharts);
+  requestAnimationFrame(() => { drawCharts(); document.dispatchEvent(new Event('aid:render')); });
 }
 
 // ===== 时钟、翻页、常亮 =====
@@ -324,6 +360,7 @@ function onScroll() {
   current = i;
   [...$('#dots').children].forEach((d, k) => d.classList.toggle('on', k === i));
   localStorage.setItem('aid_page', i);
+  document.dispatchEvent(new CustomEvent('aid:page', { detail: i }));
 }
 pager.addEventListener('scroll', onScroll, { passive: true });
 let resizeTimer;
@@ -365,8 +402,8 @@ async function goLandscape() {
 // ===== 设置页 =====
 function buildSettings() {
   $('#themes').innerHTML = Object.entries(THEMES).map(([k, t]) =>
-    `<button class="theme-btn ${k === settings.theme ? 'on' : ''}" data-k="${k}" style="background:${t.bg};color:${t.text}">${t.name}
-      <div class="chips"><i style="background:${t.card};border:1px solid ${t.border}"></i><i style="background:${t.accent}"></i><i style="background:${SERIES[t.mode].gemini}"></i></div></button>`).join('');
+    `<button class="theme-btn ${k === settings.theme ? 'on' : ''} ${t.fx ? 'fx-' + t.fx : ''}" data-k="${k}" style="background-color:${t.bg};color:${t.text}">${t.name}${t.fx ? ' <span class="fx-tag">特效</span>' : ''}
+      <div class="chips"><i style="background:${t.card};border:1px solid ${t.border}"></i><i style="background:${t.accent}"></i><i style="background:${(t.series || SERIES[t.mode]).gemini}"></i></div></button>`).join('');
   $('#themes').onclick = e => {
     const b = e.target.closest('.theme-btn'); if (!b) return;
     settings.theme = b.dataset.k; settings.accent = ''; saveSettings(); applyTheme(); buildSettings(); render();

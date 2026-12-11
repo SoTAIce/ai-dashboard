@@ -1,0 +1,133 @@
+/* 田园主题：像素农场。只在选中时由 app.js 加载，配合 theme.js 的特效。 */
+[data-fx=farm] {
+  --radius: 0px;
+  --px: 4px;                       /* 像素格：切角、阴影都按它走 */
+  --wood: #8a4f24; --wood-dark: #5a3418; --paper-edge: #e6c88c; --cream: #fffbea;
+  --pixfont: ui-monospace, "Cascadia Mono", Consolas, "Roboto Mono", monospace;
+  --fm-night: 0; --fm-dusk: 0;     /* theme.js 按真实时间更新 */
+}
+
+/* ---------- 天空：白天 / 黄昏 / 夜晚 按时间渐变 ---------- */
+[data-fx=farm] .glow { background: url(day.jpg) center bottom / cover no-repeat, var(--bg); image-rendering: pixelated; }
+[data-fx=farm] .glow::before,
+[data-fx=farm] .glow::after { content: ""; position: absolute; inset: 0; transition: opacity 4s; }
+[data-fx=farm] .glow::before { background: linear-gradient(180deg, rgba(255,140,60,.45), rgba(255,90,90,.15) 60%, transparent); opacity: var(--fm-dusk); mix-blend-mode: multiply; }
+[data-fx=farm] .glow::after { background: url(night.jpg) center bottom / cover no-repeat; opacity: var(--fm-night); image-rendering: pixelated; }
+.fm-particles { position: fixed; inset: 0; z-index: 0; pointer-events: none; image-rendering: pixelated; }
+
+/* ---------- 像素切角 + 木框羊皮纸 ---------- */
+[data-fx=farm] .card,
+[data-fx=farm] button,
+[data-fx=farm] .ov-sessions:not(:empty) {
+  clip-path: polygon(0 var(--px), var(--px) var(--px), var(--px) 0, calc(100% - var(--px)) 0, calc(100% - var(--px)) var(--px), 100% var(--px),
+    100% calc(100% - var(--px)), calc(100% - var(--px)) calc(100% - var(--px)), calc(100% - var(--px)) 100%, var(--px) 100%,
+    var(--px) calc(100% - var(--px)), 0 calc(100% - var(--px)));
+}
+[data-fx=farm] .card {
+  border-radius: 0; border: var(--px) solid var(--wood);
+  background:
+    repeating-linear-gradient(0deg, rgba(138,79,36,.05) 0 2px, transparent 2px 8px),
+    color-mix(in oklab, var(--card) 96%, transparent);
+  box-shadow: inset 0 0 0 3px var(--paper-edge), inset 0 -8px 0 3px rgba(138,79,36,.12);
+  backdrop-filter: none; -webkit-backdrop-filter: none;
+}
+/* 翻页进场：卡片从上方落下弹一下 */
+[data-fx=farm] .page.fm-enter .card { animation: fm-drop .5s cubic-bezier(.3,1.6,.5,1) both; animation-delay: calc(var(--i, 0) * 60ms); }
+@keyframes fm-drop { from { transform: translateY(-28px); opacity: 0; } to { transform: none; opacity: 1; } }
+
+[data-fx=farm] .eyebrow { font-family: var(--pixfont); font-weight: 700; color: var(--wood); letter-spacing: .12em; }
+[data-fx=farm] .eyebrow::before { content: "✿ "; color: var(--good); letter-spacing: 0; }
+[data-fx=farm] .name { font-family: var(--pixfont); font-weight: 800; }
+[data-fx=farm] .swatch { border-radius: 0; box-shadow: 1px 1px 0 var(--wood-dark); }
+
+/* ---------- 压在天空上的文字：奶油色 + 像素硬描边 ---------- */
+[data-fx=farm] .clock {
+  font-family: var(--pixfont); font-weight: 800; letter-spacing: -.06em; color: var(--cream); font-size: min(24vh, 11.5vw);
+  text-shadow: 4px 4px 0 var(--wood-dark), -2px -2px 0 var(--wood-dark), 2px -2px 0 var(--wood-dark), -2px 2px 0 var(--wood-dark);
+}
+@media (orientation: portrait) { [data-fx=farm] .clock { font-size: 20vw; } }
+[data-fx=farm] .date,
+[data-fx=farm] .sessions-wrap > .eyebrow,
+[data-fx=farm] .empty-state {
+  color: var(--cream); font-weight: 700;
+  text-shadow: 2px 2px 0 var(--wood-dark), -1px -1px 0 var(--wood-dark), 1px -1px 0 var(--wood-dark), -1px 1px 0 var(--wood-dark);
+}
+[data-fx=farm] .empty-state .small, [data-fx=farm] .empty-state code { color: var(--cream); }
+[data-fx=farm] .sessions-wrap > .eyebrow::before { color: #b6f07a; }
+[data-fx=farm] .ov-sessions:not(:empty) {
+  background: color-mix(in oklab, var(--card) 94%, transparent); border: var(--px) solid var(--wood);
+  padding: 10px 12px; box-shadow: inset 0 0 0 2px var(--paper-edge);
+}
+
+/* ---------- 日晷：太阳/月亮按真实时间走过天空 ---------- */
+.fm-dial { position: relative; width: min(46vh, 230px); height: min(11vh, 54px); margin: 0 0 6px 6px; }
+.fm-dial .arc { position: absolute; inset: 0; border: 3px dashed rgba(255,251,234,.75); border-bottom: 0; border-radius: 50% 50% 0 0 / 100% 100% 0 0; }
+.fm-dial .orb {
+  position: absolute; width: 22px; height: 22px; left: calc(var(--fm-x, .5) * 100%); top: calc(var(--fm-y, 0) * 100%);
+  transform: translate(-50%, -50%); transition: left 2s, top 2s;
+}
+.fm-dial .orb.sun { background: #ffd23f; box-shadow: 0 0 0 3px #ff9f1c, 0 -10px 0 -7px #ffd23f, 0 10px 0 -7px #ffd23f, -10px 0 0 -7px #ffd23f, 10px 0 0 -7px #ffd23f;
+  clip-path: none; animation: fm-pulse 2.4s steps(2) infinite; }
+.fm-dial .orb.moon { background: #fff4c2; box-shadow: inset -7px -2px 0 0 #c9b66b; border-radius: 50%; }
+@keyframes fm-pulse { 50% { box-shadow: 0 0 0 4px #ff9f1c, 0 -12px 0 -7px #ffd23f, 0 12px 0 -7px #ffd23f, -12px 0 0 -7px #ffd23f, 12px 0 0 -7px #ffd23f; } }
+.fm-dial .lbl { position: absolute; right: -4px; bottom: -2px; font: 700 .72em var(--pixfont); color: var(--cream); text-shadow: 1px 1px 0 var(--wood-dark); }
+
+/* ---------- 数字：计数器 + 变化时弹跳、飘出 +N ---------- */
+[data-fx=farm] .bignum, [data-fx=farm] .ring .pct, [data-fx=farm] .kv .v { font-family: var(--pixfont); font-weight: 800; letter-spacing: -.03em; }
+[data-fx=farm] .fm-pop { display: inline-block; animation: fm-pop .5s cubic-bezier(.3,1.8,.5,1); }
+@keyframes fm-pop { 0% { transform: scale(1); } 35% { transform: scale(1.28) rotate(-3deg); color: var(--good); } 100% { transform: scale(1); } }
+.fm-float {
+  position: fixed; z-index: 15; pointer-events: none; font: 800 15px var(--pixfont, monospace); color: #6fd13a;
+  text-shadow: 2px 2px 0 #2c4a12, -1px -1px 0 #2c4a12; animation: fm-float 1.3s steps(10) forwards;
+}
+@keyframes fm-float { from { transform: translate(-50%, 0); opacity: 1; } to { transform: translate(-50%, -46px); opacity: 0; } }
+.fm-spark { position: fixed; z-index: 15; width: 6px; height: 6px; pointer-events: none; }
+
+/* ---------- 像素圆环、作物柱 ---------- */
+.fm-ring svg { transform: none !important; shape-rendering: crispEdges; }
+[data-fx=farm] .chart svg { shape-rendering: crispEdges; }
+[data-fx=farm] .chart .bar { transform-box: fill-box; transform-origin: bottom; }
+[data-fx=farm] .page.fm-enter .chart .bar { animation: fm-grow .6s steps(5) both; }
+@keyframes fm-grow { from { transform: scaleY(0); } to { transform: scaleY(1); } }
+[data-fx=farm] .lin .track { border-radius: 0; height: 12px; background: var(--paper-edge); box-shadow: inset 0 0 0 2px var(--wood); }
+[data-fx=farm] .lin .fill { border-radius: 0; box-shadow: inset 0 -3px 0 rgba(0,0,0,.2), inset 0 3px 0 rgba(255,255,255,.3); }
+[data-fx=farm] .chart .grid-line { stroke: rgba(138,79,36,.3); }
+[data-fx=farm] .chart .tip { border-radius: 0; background: var(--wood-dark); color: var(--cream); font-family: var(--pixfont); }
+[data-fx=farm] .stats .kv { border-left: 2px dashed rgba(138,79,36,.35); }
+
+/* ---------- 按钮：木牌 ---------- */
+[data-fx=farm] button { border-radius: 0; font-weight: 700; color: var(--cream); border: 2px solid var(--wood-dark);
+  box-shadow: inset -3px -3px 0 rgba(0,0,0,.22), inset 3px 3px 0 rgba(255,255,255,.25); }
+[data-fx=farm] button:active { box-shadow: inset 3px 3px 0 rgba(0,0,0,.22); transform: translateY(1px); }
+[data-fx=farm] button.ghost { background: var(--paper-edge); color: var(--wood-dark); }
+[data-fx=farm] .seg { border-radius: 0; background: var(--paper-edge); }
+[data-fx=farm] .seg button { border: 0; box-shadow: none; clip-path: none; color: var(--wood); }
+[data-fx=farm] .seg button.on { background: var(--wood); color: var(--cream); }
+[data-fx=farm] .dots button { border: 0; box-shadow: none; clip-path: none; }
+[data-fx=farm] .dots button::after { border-radius: 0; background: var(--cream); box-shadow: 2px 2px 0 var(--wood-dark); }
+[data-fx=farm] .dots button.on::after { background: var(--accent); }
+[data-fx=farm] input[type=number], [data-fx=farm] input[type=password] { border-radius: 0; border: 2px solid var(--wood); background: var(--cream); }
+
+/* ---------- 会话状态 = 作物生长阶段 ---------- */
+[data-fx=farm] .pill { border-radius: 0; font-weight: 700; border: 2px solid currentColor; background: color-mix(in oklab, currentColor 12%, var(--card)); padding-left: 4px; }
+[data-fx=farm] .pill .spin { display: none; }
+[data-fx=farm] .pill::before {
+  content: ""; width: 22px; height: 22px; margin: -4px 0; flex: none; image-rendering: pixelated;
+  background: url(seed.png) center / contain no-repeat;
+}
+[data-fx=farm] .pill.running::before { background-image: url(sprout.png); animation: fm-sway 1.2s steps(2) infinite; transform-origin: bottom; }
+[data-fx=farm] .pill.done::before { background-image: url(pumpkin.png); animation: fm-hop .9s steps(3) infinite; }
+[data-fx=farm] .pill.attention::before { background-image: url(crow.png); animation: fm-hop .5s steps(2) infinite; }
+[data-fx=farm] .pill.ended::before, [data-fx=farm] .pill.idle::before { filter: grayscale(1); opacity: .6; }
+@keyframes fm-sway { 50% { transform: rotate(-10deg); } }
+@keyframes fm-hop { 50% { transform: translateY(-3px); } }
+[data-fx=farm] .session::before { border-radius: 0; width: 5px; }
+[data-fx=farm] .session:has(.pill.attention) { animation: fm-shake 2.6s steps(1) infinite; }
+@keyframes fm-shake { 0%, 88%, 100% { transform: none; } 90% { transform: translateX(-2px); } 94% { transform: translateX(2px); } }
+[data-fx=farm] .feed li { border-bottom: 2px dotted rgba(138,79,36,.25); }
+[data-fx=farm] .feed li:first-child { animation: fm-drop .4s cubic-bezier(.3,1.6,.5,1) both; }
+
+@media (prefers-reduced-motion: reduce) {
+  [data-fx=farm] *, [data-fx=farm] *::before { animation: none !important; }
+  .fm-particles { display: none; }
+}

@@ -1,0 +1,158 @@
+/* 2077 主题：霓虹 HUD。只在选中时由 app.js 加载，配合 theme.js 的特效。 */
+[data-fx=cyber] {
+  --radius: 0px;
+  --cut: 14px;
+  --hud: "Bahnschrift", "DIN Alternate", "Roboto Condensed", "sans-serif-condensed", "Arial Narrow", system-ui, sans-serif;
+  --mono: ui-monospace, "Cascadia Mono", "JetBrains Mono", "Roboto Mono", Consolas, monospace;
+}
+[data-fx=cyber] body { font-family: var(--hud), "Noto Sans SC", "PingFang SC", sans-serif; letter-spacing: .02em; }
+
+/* ---------- 背景：城市夜景 + 暗化 + 扫描线 + 扫描光带 ---------- */
+[data-fx=cyber] .glow {
+  background:
+    linear-gradient(90deg, rgba(7,7,13,.9) 0%, rgba(7,7,13,.66) 45%, rgba(7,7,13,.4) 100%),
+    linear-gradient(0deg, rgba(7,7,13,.1), rgba(7,7,13,.6)),
+    url(bg.jpg) center / cover no-repeat, var(--bg);
+}
+[data-fx=cyber] body::before,
+[data-fx=cyber] body::after { content: ""; position: fixed; pointer-events: none; z-index: 4; }
+[data-fx=cyber] body::before { inset: 0; background: repeating-linear-gradient(0deg, rgba(0,0,0,.22) 0 1px, transparent 1px 3px); }
+[data-fx=cyber] body::after {
+  left: 0; right: 0; top: 0; height: 18vh;
+  background: linear-gradient(180deg, transparent, rgba(0,240,255,.07) 50%, transparent);
+  animation: cy-scan 9s linear infinite;
+}
+@keyframes cy-scan { from { transform: translateY(-20vh); } to { transform: translateY(105vh); } }
+.cy-rain { position: fixed; inset: 0; z-index: 0; pointer-events: none; opacity: .5; }
+
+/* ---------- 开机画面 ---------- */
+.cy-boot {
+  position: fixed; inset: 0; z-index: 25; background: #07070d; color: #00f0ff; pointer-events: none;
+  display: flex; flex-direction: column; justify-content: center; padding: 0 12vw; gap: 6px;
+  font: 600 13px/1.5 ui-monospace, Consolas, monospace; letter-spacing: .1em; transition: opacity .35s;
+}
+.cy-boot .ln { white-space: pre; opacity: 0; }
+.cy-boot .ln.on { opacity: 1; }
+.cy-boot .ok { color: #fcee0a; }
+.cy-boot .bar { height: 3px; background: rgba(0,240,255,.15); margin-top: 10px; overflow: hidden; }
+.cy-boot .bar i { display: block; height: 100%; width: 0; background: #fcee0a; box-shadow: 0 0 10px #fcee0a; transition: width 1.1s steps(18); }
+.cy-boot.done { opacity: 0; }
+
+/* ---------- 卡片：切角 + HUD 角标 ---------- */
+[data-fx=cyber] .card {
+  border-radius: 0; position: relative;
+  border: 1px solid color-mix(in oklab, var(--gemini) 22%, transparent);
+  background:
+    linear-gradient(135deg, var(--accent) 0 7px, transparent 7px) top left / 18px 18px no-repeat,
+    linear-gradient(315deg, color-mix(in oklab, var(--gemini) 55%, transparent) 0 calc(var(--cut) * .7071 + 1.5px), transparent 0) bottom right / calc(var(--cut) + 2px) calc(var(--cut) + 2px) no-repeat,
+    color-mix(in oklab, var(--card) 72%, transparent);
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, 0 100%);
+  box-shadow: inset 0 0 40px color-mix(in oklab, var(--gemini) 5%, transparent);
+}
+/* 右上角 HUD 括号 */
+[data-fx=cyber] .card::after {
+  content: ""; position: absolute; top: 6px; right: 6px; width: 14px; height: 14px; pointer-events: none;
+  border-top: 2px solid var(--gemini); border-right: 2px solid var(--gemini); opacity: .7;
+}
+/* 翻页进入：从左向右擦出 + 闪烁 */
+[data-fx=cyber] .page.cy-enter .card { animation: cy-wipe .55s cubic-bezier(.2,.8,.2,1) both; animation-delay: calc(var(--i, 0) * 70ms); }
+@keyframes cy-wipe {
+  0% { clip-path: polygon(0 0, 0 0, 0 100%, 0 100%); opacity: 0; }
+  30% { opacity: 1; } 38% { opacity: .3; } 46% { opacity: 1; }
+  100% { clip-path: polygon(0 0, 100% 0, 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, 0 100%); }
+}
+/* 整页短暂故障 */
+[data-fx=cyber] .page.cy-glitch { animation: cy-page-glitch .32s steps(2) both; }
+@keyframes cy-page-glitch {
+  0% { transform: translate(0); filter: none; }
+  25% { transform: translate(-6px, 1px) skewX(-4deg); filter: drop-shadow(-4px 0 #ff003c) drop-shadow(4px 0 #00f0ff); }
+  50% { transform: translate(5px, -1px); filter: drop-shadow(3px 0 #ff003c) drop-shadow(-3px 0 #00f0ff) hue-rotate(40deg); }
+  75% { transform: translate(-2px, 0); filter: drop-shadow(-2px 0 #ff003c); }
+  100% { transform: none; filter: none; }
+}
+
+[data-fx=cyber] .eyebrow { font-family: var(--mono); color: var(--gemini); letter-spacing: .22em; }
+[data-fx=cyber] .eyebrow::before { content: "// "; color: var(--accent); }
+[data-fx=cyber] .name { text-transform: uppercase; letter-spacing: .12em; }
+[data-fx=cyber] .swatch { border-radius: 0; transform: rotate(45deg) scale(.85); }
+[data-fx=cyber] .muted, [data-fx=cyber] .kv .k, [data-fx=cyber] .date { font-family: var(--mono); }
+
+/* ---------- 时钟：RGB 错位 + 周期故障 + 闪烁光标 ---------- */
+[data-fx=cyber] .clock {
+  font-family: var(--hud); font-weight: 600; color: var(--accent); position: relative;
+  text-shadow: -2px 0 rgba(255,0,60,.8), 2px 0 rgba(0,240,255,.8), 0 0 28px rgba(252,238,10,.35);
+  animation: cy-glitch 6s steps(1) infinite;
+}
+[data-fx=cyber] .clock::after { content: "_"; position: absolute; font-size: .45em; bottom: .12em; margin-left: .08em; animation: cy-blink 1s steps(1) infinite; }
+@keyframes cy-blink { 50% { opacity: 0; } }
+@keyframes cy-glitch {
+  0%, 92%, 100% { transform: none; clip-path: none; }
+  93% { transform: translateX(-4px) skewX(-6deg); clip-path: inset(10% 0 55% 0); }
+  94% { transform: translateX(5px); clip-path: inset(55% 0 12% 0); }
+  95% { transform: translateX(-2px); clip-path: inset(30% 0 35% 0); }
+  96% { transform: none; clip-path: none; }
+}
+[data-fx=cyber] .date { color: var(--gemini); text-transform: uppercase; letter-spacing: .14em; }
+[data-fx=cyber] .bignum, [data-fx=cyber] .ring .pct, [data-fx=cyber] .kv .v {
+  font-family: var(--hud); font-weight: 500; text-shadow: 0 0 18px color-mix(in oklab, currentColor 30%, transparent);
+}
+/* 数值变化时的解码闪烁（theme.js 加 .cy-decode） */
+[data-fx=cyber] .cy-decode { color: var(--gemini) !important; text-shadow: -2px 0 #ff003c, 2px 0 #00f0ff !important; }
+
+/* ---------- 分段圆环 ---------- */
+.cy-ring svg { transform: none !important; overflow: visible; }
+.cy-ring .seg-off { fill: rgba(0,240,255,.12); }
+.cy-ring .seg-on { filter: drop-shadow(0 0 3px var(--accent)); }
+.cy-ring .spin-ring { transform-origin: center; transform-box: fill-box; animation: spin 14s linear infinite; }
+.cy-ring .spin-ring.rev { animation-duration: 22s; animation-direction: reverse; }
+.cy-ring .tick { stroke: rgba(0,240,255,.5); }
+
+/* ---------- LED 柱状图 ---------- */
+[data-fx=cyber] .chart .bar rect { transition: opacity .2s; }
+[data-fx=cyber] .chart .bar .cap { filter: drop-shadow(0 0 4px currentColor); }
+[data-fx=cyber] .chart .axis { font-family: var(--mono); }
+[data-fx=cyber] .chart .tip { background: var(--accent); color: #000; border-radius: 0; font-family: var(--mono); }
+[data-fx=cyber] .stats .kv { border-left-color: rgba(0,240,255,.25); }
+[data-fx=cyber] .lin .track, [data-fx=cyber] .lin .fill { border-radius: 0; }
+[data-fx=cyber] .lin .track { height: 8px; background: repeating-linear-gradient(90deg, rgba(0,240,255,.15) 0 6px, transparent 6px 8px); }
+[data-fx=cyber] .lin .fill {
+  -webkit-mask: repeating-linear-gradient(90deg, #000 0 6px, transparent 6px 8px); mask: repeating-linear-gradient(90deg, #000 0 6px, transparent 6px 8px);
+}
+
+/* ---------- 按钮、控件 ---------- */
+[data-fx=cyber] button { border-radius: 0; color: #000; font-weight: 700; text-transform: uppercase; letter-spacing: .08em;
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%); }
+[data-fx=cyber] button.ghost { color: var(--gemini); background: rgba(0,240,255,.12); }
+[data-fx=cyber] .seg, [data-fx=cyber] .seg button { border-radius: 0; clip-path: none; }
+[data-fx=cyber] .seg button { color: var(--muted); font-weight: 500; }
+[data-fx=cyber] .seg button.on { background: var(--accent); color: #000; }
+[data-fx=cyber] .dots button { clip-path: none; }
+[data-fx=cyber] .dots button::after { border-radius: 0; }
+[data-fx=cyber] .dots button.on::after { box-shadow: 0 0 10px var(--accent); }
+[data-fx=cyber] .conn i { border-radius: 0; transform: rotate(45deg); }
+[data-fx=cyber] input[type=number], [data-fx=cyber] input[type=password] { border-radius: 0; font-family: var(--mono); }
+
+/* ---------- 会话卡片 ---------- */
+[data-fx=cyber] .pill { border-radius: 0; font-family: var(--mono); text-transform: uppercase; letter-spacing: .06em;
+  border: 1px solid color-mix(in oklab, currentColor 45%, transparent); }
+[data-fx=cyber] .pill.running { background: repeating-linear-gradient(-45deg, rgba(0,240,255,.18) 0 6px, transparent 6px 12px) 0 0 / 17px 17px;
+  animation: cy-stripes .6s linear infinite; }
+@keyframes cy-stripes { to { background-position: 17px 0; } }
+[data-fx=cyber] .session::before { width: 4px; border-radius: 0; box-shadow: 0 0 10px var(--c); }
+/* 需要处理：黄黑警示条 + 红色脉冲边框 */
+[data-fx=cyber] .session:has(.pill.attention) {
+  border-color: var(--critical); animation: cy-alert 1.4s ease-in-out infinite;
+  background:
+    repeating-linear-gradient(-45deg, var(--accent) 0 8px, #000 8px 16px) top / 100% 5px no-repeat,
+    color-mix(in oklab, var(--card) 80%, transparent);
+}
+@keyframes cy-alert { 50% { box-shadow: inset 0 0 26px rgba(255,0,60,.35); } }
+[data-fx=cyber] .session:has(.pill.attention) .note { color: var(--critical); font-family: var(--mono); }
+[data-fx=cyber] .feed time { font-family: var(--mono); color: var(--gemini); }
+[data-fx=cyber] .feed li:first-child { animation: cy-type .5s steps(12) both; }
+@keyframes cy-type { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
+
+@media (prefers-reduced-motion: reduce) {
+  [data-fx=cyber] *, [data-fx=cyber] body::after { animation: none !important; }
+  .cy-rain { display: none; }
+}

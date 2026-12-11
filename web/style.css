@@ -208,3 +208,17 @@ input[type=checkbox] { width: 18px; height: 18px; }
   .clock { font-size: 22vw; }
   .stats { grid-template-columns: repeat(2, 1fr); row-gap: 14px; }
 }
+
+/* 特效主题的选择按钮预览（主题自身样式在 themes/<名字>/theme.css，选中才加载） */
+.theme-btn .fx-tag { font-size: .72em; opacity: .75; margin-left: 4px; }
+.theme-btn.fx-cyber {
+  border-radius: 0; font-weight: 700; letter-spacing: .12em;
+  background-image: linear-gradient(135deg, #fcee0a 0 8px, transparent 8px), repeating-linear-gradient(0deg, rgba(0,240,255,.08) 0 1px, transparent 1px 3px);
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%);
+}
+.theme-btn.fx-farm {
+  border-radius: 0; font-weight: 800;
+  background-image: linear-gradient(180deg, #8fc6f2 0 58%, #6fb04a 58% 72%, #a8692f 72%);
+  box-shadow: inset 0 0 0 3px #8a4f24;
+}
+.theme-btn.fx-cyber .chips i, .theme-btn.fx-farm .chips i { border-radius: 0; }
