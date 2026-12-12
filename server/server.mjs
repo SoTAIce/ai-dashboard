@@ -63,12 +63,16 @@ const STATUS_BY_EVENT = {
   BeforeAgent: 'running', AfterAgent: 'done', BeforeTool: 'running', AfterTool: 'running',
   BeforeModel: 'running', AfterModel: 'running',
   PreInvocation: 'running', PostInvocation: 'running',
+  // Claude Code 新版事件
+  PermissionRequest: 'attention', StopFailure: 'attention', Interrupt: 'idle',
+  PostToolUseFailure: 'running', SubagentStart: 'running',
 };
 
 const str = (v, n = 200) => (typeof v === 'string' ? v.slice(0, n) : undefined);
 
+// ts：事件在电脑上产生的时间（已换算成服务器时钟）。按它排序，网络先后到达不会把状态弄乱
 function applyEvent(e) {
-  const now = Date.now();
+  const now = Math.min(Date.now(), Number(e.ts) > 0 ? Number(e.ts) : Date.now());
   const source = str(e.source, 20) || 'unknown';
   const sid = str(e.session_id, 100) || `${source}-unknown`;
   const key = `${source}:${sid}`;
@@ -79,39 +83,48 @@ function applyEvent(e) {
   s.device = str(e.device, 60) || s.device;
   s.cwd = str(e.cwd, 300) || s.cwd;
   s.project = s.cwd ? s.cwd.split(/[\\/]/).filter(Boolean).pop() : s.project;
-  s.lastEvent = event;
-  s.updatedAt = now;
   s.events += 1;
-  const wasRunning = s.status === 'running';
-  if (STATUS_BY_EVENT[event]) s.status = STATUS_BY_EVENT[event];
-  if (e.prompt) s.prompt = str(e.prompt, 100);
-  if (event === 'PreToolUse' || event === 'BeforeTool') {
-    s.tool = str(e.tool, 80);
-    s.action = str(e.action, 100) || s.tool;
-  } else if (event === 'PostToolUse' && source === 'gemini' && (e.action || e.tool)) {
-    s.tool = str(e.tool, 80);
-    s.action = str(e.action, 100) || s.tool;
-  } else if (event === 'PostToolUse' || event === 'AfterTool' || event === 'PreInvocation') {
-    s.tool = undefined;
-    s.action = '思考方案中…';
-  }
-  if (event === 'UserPromptSubmit' || event === 'BeforeAgent' || (event === 'PreInvocation' && !wasRunning)) {
-    s.turnStartedAt = now;
-    s.doneAt = undefined;
-    s.turnDurationMs = undefined;
-    s.action = '思考方案中…';
-  }
-  if (event === 'Stop' || event === 'AfterAgent') {
-    s.tool = undefined;
-    s.action = undefined;
-    s.doneAt = now;
-    s.turnDurationMs = s.turnStartedAt ? Math.max(0, now - s.turnStartedAt) : 0;
-    if (e.reply) s.reply = str(e.reply, 140);
-  }
-  if (event === 'Notification') s.note = str(e.message, 160);
-  else if (s.status !== 'attention') s.note = undefined;
   if (e.model) s.model = str(e.model, 80);
-  if (Array.isArray(e.messages) && e.messages.length) {
+  const stale = now < (s.updatedAt || 0); // 比已处理的事件更早，只补充信息，不改状态
+  if (!stale) {
+    s.lastEvent = event;
+    s.updatedAt = now;
+    const wasRunning = s.status === 'running';
+    let status = STATUS_BY_EVENT[event];
+    // 本轮结束 60 秒后的「等待输入」提醒不是需要确认的事，不能弹窗响铃
+    if (event === 'Notification' && e.notification_type === 'idle_prompt') status = undefined;
+    if (status) s.status = status;
+    if (e.prompt) s.prompt = str(e.prompt, 100);
+    if (event === 'PreToolUse' || event === 'BeforeTool') {
+      s.tool = str(e.tool, 80);
+      s.action = str(e.action, 100) || s.tool;
+    } else if (event === 'PostToolUse' && source === 'gemini' && (e.action || e.tool)) {
+      s.tool = str(e.tool, 80);
+      s.action = str(e.action, 100) || s.tool;
+    } else if (event === 'PostToolUse' || event === 'AfterTool' || event === 'PreInvocation') {
+      s.tool = undefined;
+      s.action = '思考方案中…';
+    }
+    if (event === 'UserPromptSubmit' || event === 'BeforeAgent' || (event === 'PreInvocation' && !wasRunning)) {
+      s.turnStartedAt = now;
+      s.doneAt = undefined;
+      s.turnDurationMs = undefined;
+      s.action = '思考方案中…';
+    }
+    if (event === 'Stop' || event === 'AfterAgent') {
+      s.tool = undefined;
+      s.action = undefined;
+      s.doneAt = now;
+      s.turnDurationMs = s.turnStartedAt ? Math.max(0, now - s.turnStartedAt) : 0;
+      if (e.reply) s.reply = str(e.reply, 140);
+    }
+    if (event === 'Interrupt' || event === 'StopFailure') { s.tool = undefined; s.action = undefined; }
+    if (event === 'Notification' && status) s.note = str(e.message, 160);
+    else if (event === 'PermissionRequest') s.note = `等待你批准 ${str(e.tool, 60) || '工具调用'}`;
+    else if (event === 'StopFailure') s.note = str(e.message, 160) || '本轮出错中断';
+    else if (s.status !== 'attention') s.note = undefined;
+  }
+  if (!stale && Array.isArray(e.messages) && e.messages.length) {
     const cleaned = e.messages.slice(-24).map(m => ({
       role: m?.role === 'user' ? 'user' : 'assistant',
       t: Number(m?.t) || now,
@@ -125,8 +138,29 @@ function applyEvent(e) {
   }
   state.sessions[key] = s;
 
-  state.feed.unshift({ t: now, source, project: s.project, event, tool: str(e.tool, 80) });
+  const item = { t: now, source, project: s.project, event, tool: str(e.tool, 80) };
+  const at = state.feed.findIndex(f => f.t <= now);
+  state.feed.splice(at < 0 ? state.feed.length : at, 0, item);
   state.feed.length = Math.min(state.feed.length, FEED_MAX);
+}
+
+// 额度：只在这次真的带了数据时才更新，避免新会话（还没收到回复时没有额度字段）把已有额度清空
+function applyLimits(b) {
+  const src = str(b.source, 20) || 'claude';
+  const prev = state.limits[src] || {};
+  const next = { ...prev, receivedAt: Date.now() };
+  if (b.model) next.model = str(b.model, 80);
+  const rl = b.limits?.rate_limits;
+  if (rl && typeof rl === 'object' && Object.keys(rl).length) next.rate_limits = { ...(prev.rate_limits || {}), ...rl };
+  if (Array.isArray(b.items)) { next.items = b.items.slice(0, 12); next.plan = str(b.plan, 60); } // Antigravity 各组模型的额度
+  state.limits[src] = next;
+  if (b.session_id) {
+    const s = state.sessions[`${src}:${b.session_id}`];
+    if (s) {
+      if (b.context_pct != null && !isNaN(b.context_pct)) s.contextPct = Number(b.context_pct);
+      if (b.model) s.model = str(b.model, 80);
+    }
+  }
 }
 
 function prune() {
@@ -157,7 +191,8 @@ function broadcast() {
     for (const res of clients) res.write(payload);
   }, 300);
 }
-setInterval(() => { for (const res of clients) res.write(': ping\n\n'); }, 25000);
+// 心跳用真正的事件，手机端据此判断连接是否还活着（注释行浏览器收不到）
+setInterval(() => { for (const res of clients) res.write(`event: ping\ndata: ${Date.now()}\n\n`); }, 20000);
 setInterval(() => { if (prune()) broadcast(); }, 15000);
 
 // ---------- HTTP ----------
@@ -220,21 +255,20 @@ const server = http.createServer(async (req, res) => {
       const body = await readJson(req);
       const device = str(body.device, 60);
       if (device) state.devices[device] = Date.now();
-      if (p === '/api/event') applyEvent(body);
+      if (p === '/api/batch') {
+        // 电脑端队列批量补发：按产生时间排序，并把电脑时钟换算成服务器时钟
+        const offset = Number(body.sentAt) > 0 ? Date.now() - Number(body.sentAt) : 0;
+        const items = (Array.isArray(body.items) ? body.items.slice(0, 500) : [])
+          .map(it => ({ device, ...it, ts: Number(it.ts) > 0 ? Number(it.ts) + offset : Date.now() }))
+          .sort((a, b) => a.ts - b.ts);
+        for (const it of items) it.kind === 'limits' ? applyLimits(it) : applyEvent(it);
+      } else if (p === '/api/event') applyEvent(body);
       else if (p === '/api/usage') {
         const src = str(body.source, 20);
         if (!src || typeof body.summary !== 'object') return send(res, 400, { error: 'bad usage' });
         state.usage[src] = { ...body.summary, device, receivedAt: Date.now() };
       } else if (p === '/api/limits') {
-        const src = str(body.source, 20) || 'claude';
-        state.limits[src] = { ...(body.limits || {}), model: str(body.model, 80), receivedAt: Date.now() };
-        if (body.session_id) {
-          const s = state.sessions[`${src}:${body.session_id}`];
-          if (s) {
-            if (body.context_pct != null) s.contextPct = Number(body.context_pct);
-            if (body.model) s.model = str(body.model, 80);
-          }
-        }
+        applyLimits(body);
       } else if (p === '/api/settings') {
         if (!body || typeof body !== 'object') return send(res, 400, { error: 'bad settings' });
         const allowed = ['theme', 'accent', 'scale', 'budgetClaude', 'budgetClaude7d', 'budgetGemini', 'budgetGemini7d',

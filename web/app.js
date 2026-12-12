@@ -149,8 +149,9 @@ function resetCountdown(ms) {
   if (!ms) return '';
   const diff = ms - Date.now();
   if (diff <= 0) return '即将重置';
-  const m = Math.ceil(diff / 60000);
-  return m < 60 ? `${m}分后重置` : `${Math.floor(m / 60)}h${m % 60 ? (m % 60) + 'm' : ''}后重置`;
+  const m = Math.ceil(diff / 60000), h = Math.floor(m / 60), d = Math.floor(h / 24);
+  if (d >= 1) return `${d}天${h % 24 ? (h % 24) + 'h' : ''}后重置`; // 7 天窗口按天显示
+  return m < 60 ? `${m}分后重置` : `${h}h${m % 60 ? (m % 60) + 'm' : ''}后重置`;
 }
 const toMs = v => (typeof v === 'number' ? (v < 1e12 ? v * 1000 : v) : Date.parse(v) || null);
 const NAMES = { claude: 'Claude', gemini: 'Antigravity' };
@@ -253,20 +254,26 @@ function quota(source) {
   const u = state.usage?.[source];
   const rl = state.limits?.[source]?.rate_limits;
   let h5 = null, d7 = null;
+  // 窗口已过重置时间但还没收到新数据时，按已重置（用量 0）显示
+  const pctOf = w => (toMs(w.resets_at) && toMs(w.resets_at) <= Date.now() ? 0 : w.used_percentage);
+  const tag = w => (w.label ? ` · ${String(w.label).replace(/^Claude and GPT models$/i, 'Claude/GPT').replace(/^Gemini Models$/i, 'Gemini')}` : '');
   if (rl?.five_hour?.used_percentage != null) {
     const r = toMs(rl.five_hour.resets_at);
-    h5 = makeRow('5 小时额度', rl.five_hour.used_percentage, r ? `${hhmm(r)} 重置` : '', false);
+    h5 = makeRow('5 小时额度' + tag(rl.five_hour), pctOf(rl.five_hour), resetCountdown(r), false);
+    h5.resetsAt = r;
   } else if (u) {
     const bud = Number(source === 'claude' ? settings.budgetClaude : settings.budgetGemini);
     if (bud > 0) {
       const b = source === 'claude' ? u.block : null;
       const val = b?.tokens ?? u.windows.h5.tokens ?? 0;
-      h5 = makeRow('5 小时', val / bud * 100, b ? `${hhmm(b.end)} 重置` : '', true);
+      h5 = makeRow('5 小时', val / bud * 100, b ? resetCountdown(b.end) : '', true);
+      h5.resetsAt = b?.end;
     }
   }
   if (rl?.seven_day?.used_percentage != null) {
     const r = toMs(rl.seven_day.resets_at);
-    d7 = makeRow('7 天额度', rl.seven_day.used_percentage, r ? `${mmdd(r)} 重置` : '', false);
+    d7 = makeRow('7 天额度' + tag(rl.seven_day), pctOf(rl.seven_day), resetCountdown(r), false);
+    d7.resetsAt = r;
   } else if (u) {
     const bud7 = Number(source === 'claude' ? settings.budgetClaude7d : settings.budgetGemini7d);
     if (bud7 > 0) d7 = makeRow('7 天', (u.windows.d7.tokens || 0) / bud7 * 100, '', true);
@@ -286,9 +293,10 @@ function renderOverviewProvider(source) {
   const statusText = stKey === 'attention' ? '⚠ 需确认' : stKey === 'running' ? '工作中' : stKey === 'done' ? '✓ 刚完成' : '空闲';
   const rl = state.limits?.[source]?.rate_limits;
   const reset5 = resetCountdown(toMs(rl?.five_hour?.resets_at) || (source === 'claude' ? u?.block?.end : null));
+  const reset7 = resetCountdown(d7?.resetsAt);
   const chips = [
     h5 ? `<span class="q-chip" style="--c:${color}">5h 剩 ${h5.left}%${reset5 ? ' · ' + reset5 : ''}</span>` : '',
-    d7 ? `<span class="q-chip" style="--c:${color}">7d 剩 ${d7.left}%</span>` : '',
+    d7 ? `<span class="q-chip" style="--c:${color}">7d 剩 ${d7.left}%${reset7 ? ' · ' + reset7 : ''}</span>` : '',
   ].filter(Boolean).join('');
   const footHtml = (h5 || d7)
     ? `<div class="kv"><div class="v">${u?.windows?.today?.msgs ?? '—'}</div><div class="k">今日对话</div></div>
@@ -720,17 +728,21 @@ let token = localStorage.getItem('aid_token');
 
 function setConn(kind, text) { $('#conn').className = 'conn ' + kind; $('#conn').title = text; }
 
-let es = null;
+let es = null, lastMsg = 0;
+function onState(data) {
+  state = data;
+  lastMsg = Date.now();
+  applyServerSettings(state.settings);
+  setConn('ok', '实时连接');
+  render();
+}
 function connect() {
   if (!token) { $('#login').hidden = false; return; }
   es?.close();
+  lastMsg = Date.now();
   es = new EventSource(`api/stream?token=${encodeURIComponent(token)}`);
-  es.addEventListener('state', e => {
-    state = JSON.parse(e.data);
-    applyServerSettings(state.settings);
-    setConn('ok', '实时连接');
-    render();
-  });
+  es.addEventListener('state', e => onState(JSON.parse(e.data)));
+  es.addEventListener('ping', () => { lastMsg = Date.now(); setConn('ok', '实时连接'); });
   es.onerror = async () => {
     setConn('bad', '重连中');
     try {
@@ -739,6 +751,14 @@ function connect() {
     } catch { /* 网络断开，EventSource 会自动重连 */ }
   };
 }
+// 看门狗：50 秒没收到任何消息（被反向代理缓冲或连接假死），重新连接并主动拉一次最新数据
+setInterval(async () => {
+  if (!token || Date.now() - lastMsg < 50_000) return;
+  setConn('bad', '重连中');
+  connect();
+  try { const r = await fetch(`api/state?token=${encodeURIComponent(token)}`); if (r.ok) onState(await r.json()); } catch { }
+}, 10_000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Date.now() - lastMsg > 25_000) connect(); });
 $('#loginForm').onsubmit = e => {
   e.preventDefault();
   token = $('#tokenInput').value.trim();
