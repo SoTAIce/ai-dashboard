@@ -315,139 +315,47 @@ async function runStatusline() {
   process.stdout.write(parts.join(' · '));
 }
 
-// ---------- Antigravity 额度（读取本机 Antigravity 语言服务，非官方接口，版本更新后可能失效） ----------
-function run(cmd, args, timeout = 6000) {
+// ---------- Antigravity 额度（调用官方 agy CLI：`agy usage --json`） ----------
+function run(cmd, args, timeout = 30000) {
   return new Promise(resolve => {
     execFile(cmd, args, { timeout, windowsHide: true, maxBuffer: 8 * 1024 * 1024 }, (err, stdout) => resolve(err ? '' : String(stdout)));
   });
 }
 
-async function findAntigravityProcesses() {
-  let procs = [];
-  if (process.platform === 'win32') {
-    const out = await run('powershell.exe', ['-NoProfile', '-Command',
-      "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'language_server|antigravity|agy' } | Select-Object ProcessId,CommandLine | ConvertTo-Json -Compress"], 15000);
-    const j = parse(out);
-    procs = (Array.isArray(j) ? j : j && j.ProcessId ? [j] : []).map(p => ({ pid: p.ProcessId, cmd: p.CommandLine || '' }));
-  } else {
-    const out = await run('ps', ['-axww', '-o', 'pid=,command=']);
-    procs = out.split('\n').map(l => l.trim().match(/^(\d+)\s+(.*)$/)).filter(Boolean).map(m => ({ pid: Number(m[1]), cmd: m[2] }));
-  }
-  return procs.filter(p => p.pid !== process.pid && !p.cmd.includes('agent.mjs') &&
-    /language_server|antigravity|(^|[\\/\s])agy(\.exe)?(\s|$)/i.test(p.cmd));
-}
-
-async function listeningPorts(pid) {
-  const ports = new Set();
-  if (process.platform === 'win32') {
-    const out = await run('netstat', ['-ano', '-p', 'tcp']);
-    for (const line of out.split('\n')) {
-      const m = line.trim().split(/\s+/);
-      if (m[3] === 'LISTENING' && Number(m[4]) === pid && /^(127\.0\.0\.1|0\.0\.0\.0|\[::1\]):\d+$/.test(m[1])) ports.add(Number(m[1].split(':').pop()));
-    }
-  } else {
-    const out = await run('lsof', ['-nP', '-iTCP', '-sTCP:LISTEN', '-a', '-p', String(pid)]);
-    for (const m of out.matchAll(/(?:127\.0\.0\.1|localhost|\*|\[::1\]):(\d+)\s+\(LISTEN\)/g)) ports.add(Number(m[1]));
-    if (!ports.size) {
-      const ss = await run('ss', ['-tlnpH']);
-      for (const line of ss.split('\n')) if (line.includes(`pid=${pid},`)) {
-        const m = line.match(/(?:127\.0\.0\.1|\*|0\.0\.0\.0|\[::1\]):(\d+)/); if (m) ports.add(Number(m[1]));
-      }
-    }
-  }
-  return [...ports];
-}
-
-// 只连本机回环地址：Antigravity 本地服务用自签名证书，因此仅对 127.0.0.1 跳过证书校验
-function localRequest(proto, port, pathName, csrf) {
-  return new Promise(resolve => {
-    const body = JSON.stringify({ metadata: { ideName: 'antigravity', extensionName: 'antigravity', locale: 'en' } });
-    const req = (proto === 'https' ? https : http).request({
-      host: '127.0.0.1', port, path: pathName, method: 'POST', timeout: 2500, rejectUnauthorized: false,
-      headers: {
-        'Content-Type': 'application/json', 'Connect-Protocol-Version': '1', 'Content-Length': Buffer.byteLength(body),
-        ...(csrf ? { 'X-Codeium-Csrf-Token': csrf } : {}),
-      },
-    }, res => {
-      let data = '';
-      res.on('data', c => { data += c; });
-      res.on('end', () => resolve({ status: res.statusCode, data }));
-    });
-    req.on('timeout', () => { req.destroy(); resolve(null); });
-    req.on('error', () => resolve(null));
-    req.end(body);
-  });
-}
-
-const AGY_RPCS = [
-  '/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary',
-  '/exa.language_server_pb.LanguageServerService/GetUserStatus',
-];
-
 async function fetchAntigravity(debug) {
-  const targets = [];
-  if (CFG.antigravity.port) targets.push({ pid: 'config', csrf: CFG.antigravity.csrfToken, ports: [Number(CFG.antigravity.port)] });
-  const procs = await findAntigravityProcesses();
-  for (const p of procs) {
-    const csrf = p.cmd.match(/--csrf[_-]token[=\s]+"?([^\s"]+)/i)?.[1];
-    const argPorts = [...p.cmd.matchAll(/--[\w-]*port[=\s]+(\d{2,5})/gi)].map(m => Number(m[1]));
-    targets.push({ pid: p.pid, csrf, ports: [...new Set([...argPorts, ...(await listeningPorts(p.pid))])], cmd: p.cmd.slice(0, 160) });
-  }
-  if (debug) console.log('找到的 Antigravity 进程：', procs.length ? targets : '无（Antigravity 没在运行？）');
-  for (const t of targets) for (const port of t.ports) for (const proto of ['https', 'http']) for (const rpc of AGY_RPCS) {
-    const r = await localRequest(proto, port, rpc, t.csrf);
-    if (!r) break; // 这个端口/协议不通，换下一个
-    if (debug) console.log(`${proto}://127.0.0.1:${port} ${rpc.split('/').pop()} → ${r.status}`);
-    if (r.status !== 200) continue;
-    const json = parse(r.data);
-    if (debug) console.log('原始返回（前 3000 字）：\n' + r.data.slice(0, 3000));
-    const items = parseQuota(json);
-    if (items.length) return { items, plan: json?.userStatus?.planStatus?.planInfo?.planName };
-  }
-  return null;
-}
-
-// 宽松解析：不同版本字段不同，找出所有「剩余比例 + 重置时间」
-function parseQuota(json) {
-  const found = [];
-  const labelOf = o => o && (o.displayName || o.label || o.modelName || o.name || o.bucketId || o.id);
-  const visit = (o, labels) => {
-    if (Array.isArray(o)) { o.forEach(x => visit(x, labels)); return; }
-    if (!o || typeof o !== 'object') return;
-    const here = labelOf(o) ? [...labels, String(labelOf(o))] : labels;
-    const q = o.quotaInfo || o;
-    const rem = q.remaining;
-    let frac = q.remainingFraction ?? rem?.remainingFraction ?? (rem?.case === 'remainingFraction' ? rem.value : undefined);
-    if (q.resetTime && (frac != null || 'remaining' in q || o.quotaInfo || 'bucketId' in o)) {
-      if (frac == null) frac = 0; // proto3 JSON 省略 0，即已用完
-      const resetsAt = Date.parse(q.resetTime) || null;
-      const tag = here.join(' ').toLowerCase();
-      const windowKind = /week/.test(tag) ? 'weekly' : /5h|five/.test(tag) ? '5h'
-        : resetsAt && resetsAt - Date.now() > 5.5 * 3600e3 ? 'weekly' : '5h';
-      found.push({ labels: here, usedPct: Math.max(0, Math.min(100, (1 - Number(frac)) * 100)), resetsAt, window: windowKind });
-      return;
+  const bin = CFG.antigravity.bin || (process.platform === 'win32' ? 'agy.exe' : 'agy');
+  const out = await run(bin, ['usage', '--json'], 30000);
+  if (debug) console.log('agy usage --json 原始返回：\n' + (out || '(空，请确认 agy 在 PATH 中且已登录)'));
+  const json = parse(out);
+  const groups = json?.command?.data?.groups;
+  if (!Array.isArray(groups) || !groups.length) return null;
+  const items = [];
+  for (const g of groups) {
+    for (const b of g.buckets || []) {
+      const frac = b.remaining_fraction ?? 0;
+      const usedPct = Math.round(Math.max(0, Math.min(100, (1 - Number(frac)) * 100)) * 10) / 10;
+      const resetsAt = b.reset_time ? Date.parse(b.reset_time) || null : null;
+      const windowKind = b.window === '5h' ? '5h' : 'weekly';
+      items.push({
+        id: b.id,
+        label: g.name || b.name || 'Antigravity',
+        window: windowKind,
+        usedPct,
+        resetsAt,
+      });
     }
-    for (const v of Object.values(o)) if (v && typeof v === 'object') visit(v, here);
-  };
-  visit(json, []);
-  const merged = new Map(); // 同一额度桶下的多个模型合并
-  for (const f of found) {
-    const key = `${f.window}|${Math.round(f.usedPct)}|${f.resetsAt}`;
-    const name = f.labels[f.labels.length - 1] || '模型';
-    const group = f.labels.length > 1 ? f.labels[f.labels.length - 2] : '';
-    const m = merged.get(key);
-    if (m) { if (!m.models.includes(name)) m.models.push(name); }
-    else merged.set(key, { group, models: [name], usedPct: f.usedPct, resetsAt: f.resetsAt, window: f.window });
   }
-  return [...merged.values()].map(m => ({
-    label: m.group && !/bucket|quota/i.test(m.group) ? m.group : m.models.slice(0, 2).join(' / ') + (m.models.length > 2 ? ` 等 ${m.models.length} 个` : ''),
-    window: m.window, usedPct: Math.round(m.usedPct * 10) / 10, resetsAt: m.resetsAt,
-  })).sort((a, b) => (a.window === b.window ? b.usedPct - a.usedPct : a.window === '5h' ? -1 : 1));
+  if (!items.length) return null;
+  items.sort((a, b) => (a.window === b.window ? b.usedPct - a.usedPct : a.window === '5h' ? -1 : 1));
+  return { items };
 }
 
-// 换成和 Claude 状态栏一样的格式，手机端直接显示；多组模型时取最紧张（用得最多）的那组
+// 换成和 Claude 状态栏一样的格式，手机端直接显示；多组模型时优先显示 Gemini 组（或最紧张的那组）
 function toRateLimits(items) {
-  const pick = w => items.filter(i => i.window === w).sort((a, b) => b.usedPct - a.usedPct)[0];
+  const pick = w => items.filter(i => i.window === w).sort((a, b) => {
+    const ag = /gemini/i.test(a.label) ? 1 : 0, bg = /gemini/i.test(b.label) ? 1 : 0;
+    return bg - ag || b.usedPct - a.usedPct;
+  })[0];
   const conv = i => i && { used_percentage: i.usedPct, resets_at: i.resetsAt ? Math.round(i.resetsAt / 1000) : null, label: i.label };
   const rl = {};
   if (pick('5h')) rl.five_hour = conv(pick('5h'));
