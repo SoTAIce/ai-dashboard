@@ -15,14 +15,15 @@
 
 | 内容 | 来源 | 说明 |
 |---|---|---|
-| Claude 5 小时 / 7 天额度百分比 | Claude Code 状态栏输入的 `rate_limits` 字段 | 官方数值。需要较新版本的 Claude Code；拿不到时自动改用下面的 token 统计 |
-| Claude token 用量 | 本地会话记录 `~/.claude/projects/**/*.jsonl` | 只统计 Claude Code 的用量，网页版和手机 App 的对话不在里面 |
-| Gemini token 用量 | Gemini CLI 本地会话 `~/.gemini/tmp/*/chats/*.json` | 只统计 Gemini CLI，Gemini 网页版没有可读的数据。不同版本格式可能有差异 |
-| 会话进度 | Claude Code / Gemini CLI 的 hooks | 运行中、需要你处理、已完成…… |
+| Claude 5 小时 / 7 天额度和重置倒计时 | Claude Code 状态栏数据里的 `rate_limits` | 官方数值。只有 Pro/Max 订阅才有，而且要等会话收到第一条回复之后 |
+| Antigravity 5 小时 / 每周额度和重置倒计时 | 本机 Antigravity 语言服务 | **非官方接口**，Antigravity 更新后可能失效。需要 Antigravity 开着、后台采集在运行。有多组模型时显示用得最多的那组 |
+| Claude token 用量 | 本地会话记录 `~/.claude/projects/**/*.jsonl` | 只统计 Claude Code |
+| Antigravity token 用量 | `~/.gemini/antigravity/brain/*/.system_generated/logs/transcript.jsonl` | 只统计 Antigravity 桌面端 |
+| 会话进度、对话详情 | Claude Code / Antigravity 的 hooks | 运行中、需要你确认、已完成…… |
 
-订阅没有公开的 token 上限。拿不到官方百分比时，可以在看板「设置」里填一个参考值来估算。
+拿不到官方额度时，可以在看板「设置」里填一个参考值来估算。
 
-只上传统计数字和状态（项目文件夹名、工具名），不上传对话内容和代码。
+上传的内容：统计数字、状态（项目文件夹名、工具名），以及每个会话最近约 20 条对话和思考摘要（用于点开会话看详情）。对话摘要在服务器上只放内存、不写硬盘，服务重启即清空。
 
 ---
 
@@ -58,7 +59,7 @@ dash.你的域名.com {
 }
 ```
 
-用 Nginx 的话，记得给 `/api/stream` 关掉缓冲：`proxy_buffering off;`，否则无法实时推送。
+用 Nginx 的话，记得给 `/api/stream` 关掉缓冲：`proxy_buffering off;`，否则无法实时推送。（手机端也有兜底：50 秒没收到任何消息会自动重连并重新拉取数据。）
 
 **开机自启（systemd）**，`/etc/systemd/system/ai-dashboard.service`：
 
@@ -86,24 +87,43 @@ sudo systemctl enable --now ai-dashboard
 把 `collector/agent.mjs` 放到电脑上一个固定位置（例如 `~/ai-dashboard/agent.mjs`），然后：
 
 ```bash
-node ~/ai-dashboard/agent.mjs setup            # 只配置 Claude Code
-node ~/ai-dashboard/agent.mjs setup --gemini   # 同时配置 Gemini CLI
+node ~/ai-dashboard/agent.mjs setup
 ```
 
-它会：
-1. 创建 `~/.ai-dashboard.json`，**打开它，填上服务器地址和 INGEST_TOKEN**；
-2. 往 `~/.claude/settings.json` 写入 hooks 和状态栏（原文件会先备份）；
-3. 加了 `--gemini` 时，也写入 `~/.gemini/settings.json`。
+它会创建 `~/.ai-dashboard.json`，**打开它，填上服务器地址和 INGEST_TOKEN**；并写入 Claude Code 的 hooks 和状态栏（`~/.claude/settings.json`）以及 Antigravity 的 hooks（`~/.gemini/config/hooks.json`），原文件都会先备份。重复运行会替换旧条目，不会重复添加。
 
-测试连接：
+接着设置开机自动运行后台采集（并立即启动）：
 
 ```bash
-node ~/ai-dashboard/agent.mjs test
+node ~/ai-dashboard/agent.mjs autostart
 ```
 
-之后每次 Claude Code / Gemini CLI 有动静，采集器会自动推送进度，并且最多每分钟统计一次用量，**不需要常驻后台**。如果想让用量在没有会话的时候也定时刷新，可以运行 `node agent.mjs usage --watch`。
+然后逐项检查：
 
-> 你已经有自定义状态栏的话，setup 不会覆盖它。但官方额度百分比只能从状态栏拿到，要显示的话需要改用本脚本的 `statusline`。
+```bash
+node ~/ai-dashboard/agent.mjs doctor
+```
+
+**最后重启所有正在运行的 Claude Code 和 Antigravity**，新的 hooks 和状态栏才会生效。
+
+工作方式：
+- hooks 只把事件写进本地队列（`~/.ai-dashboard/`）、几十毫秒内返回，不会拖慢 Claude Code / Antigravity。后台按顺序发送，断网或服务器重启时会自动补发；服务器按事件产生的时间排序，状态不会因为网络先后乱掉。
+- 状态栏每 60 秒刷新一次，所以 Claude 闲着时额度和倒计时也会更新。你原来如果有自定义状态栏，setup 会把它接上：显示内容不变，同时读取额度。
+- 后台采集每分钟统计一次用量、读一次 Antigravity 额度、补发积压的事件。取消开机自启：`node agent.mjs autostart --remove`。
+
+### Antigravity 读不到额度时
+
+先确认 Antigravity 开着，然后运行：
+
+```bash
+node ~/ai-dashboard/agent.mjs antigravity
+```
+
+它会打印找到的进程、尝试的端口和原始返回。如果自动查找失败，可以在 `~/.ai-dashboard.json` 里手动指定：
+
+```json
+"antigravity": { "port": 12345, "csrfToken": "从 Antigravity 进程参数里找到的 token" }
+```
 
 ## 第三步：手机
 
@@ -148,7 +168,7 @@ APK 由 GitHub Actions 编译，不需要在电脑上装 Android Studio：
 ```
 server/server.mjs     中转服务（接收、保存、实时推送，同时提供网页）
 server/.env.example   配置模板
-collector/agent.mjs   电脑端采集器（hooks、状态栏、用量统计、一键配置）
+collector/agent.mjs   电脑端采集器（hooks、状态栏、本地队列、用量与额度采集、开机自启、诊断）
 web/                  手机看板（PWA）
 android/              安卓 App 外壳（WebView，全屏横屏 + 常亮）
 .github/workflows/    GitHub Actions：编译 APK 并发布到 Releases
