@@ -111,18 +111,25 @@ node ~/ai-dashboard/agent.mjs doctor
 - 状态栏每 60 秒刷新一次，所以 Claude 闲着时额度和倒计时也会更新。你原来如果有自定义状态栏，setup 会把它接上：显示内容不变，同时读取额度。
 - 后台采集每分钟统计一次用量、读一次 Antigravity 额度、补发积压的事件。取消开机自启：`node agent.mjs autostart --remove`。
 
+### 额度读取出错时
+
+Claude 令牌过期、本地代理没开、`agy` 找不到或没登录、接口格式变了，这些错误除了写进 `~/.ai-dashboard/agent.log`，还会连同「最后一次读成功的时间」一起上报。看板上对应的额度卡片会写明怎么修（例如「读取失败：令牌已过期，打开一下 Claude 桌面版或 Claude Code 让它续期」）和「数字停在 x 分钟前」，顶部横幅也会提示。修好后下一次读取成功，提示自动消失。
+
+即使没有报错，某张卡片的额度超过 15 分钟没更新，也会单独变灰并提示，不用等整台电脑掉线。
+
 ### Antigravity 读不到额度时
 
-先确认 Antigravity 开着，然后运行：
+额度来自官方命令行 `agy usage --json`。先确认 Antigravity 已登录，然后运行：
 
 ```bash
 node ~/ai-dashboard/agent.mjs antigravity
 ```
 
-它会打印找到的进程、尝试的端口和原始返回。如果自动查找失败，可以在 `~/.ai-dashboard.json` 里手动指定：
+它会打印 `agy` 的原始返回。`agy` 不在 PATH 里时，可以在 `~/.ai-dashboard.json` 里指定路径；这台电脑不用 Antigravity 的话，可以关掉，免得看板一直提示读取失败：
 
 ```json
-"antigravity": { "port": 12345, "csrfToken": "从 Antigravity 进程参数里找到的 token" }
+"antigravity": { "bin": "C:/path/to/agy.exe" }
+"antigravity": { "enabled": false }
 ```
 
 ## 第三步：手机
