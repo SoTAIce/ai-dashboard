@@ -32,16 +32,16 @@ function rain() {
   const ctx = cv.getContext('2d');
   const CH = '0123456789ABCDEF<>/#*=+';
   const STEP = 18;
-  let cols = [], W = 0, H = 0, raf = 0, last = 0;
+  let cols = [], W = 0, H = 0, timer = 0;
   const size = () => {
     W = cv.width = innerWidth; H = cv.height = innerHeight;
     cols = Array.from({ length: Math.ceil(W / STEP) }, () => ({ y: Math.random() * H, v: 6 + Math.random() * 14, on: Math.random() < .35 }));
   };
   size(); listen(window, 'resize', size);
-  const frame = t => {
-    raf = requestAnimationFrame(frame);
-    if (t - last < 80 || document.hidden) return; // 约 12 帧，省电
-    last = t;
+  // 用定时器而不是 requestAnimationFrame：后者在 120Hz 屏上每秒唤醒 120 次，24 小时常亮很费电
+  const frame = () => {
+    timer = setTimeout(frame, 80); // 约 12 帧
+    if (document.hidden || document.documentElement.dataset.dim) return; // 后台或夜间调暗时不画
     ctx.fillStyle = 'rgba(7,7,13,.18)';
     ctx.fillRect(0, 0, W, H);
     ctx.font = '12px ui-monospace, Consolas, monospace';
@@ -56,8 +56,8 @@ function rain() {
       if (c.y > H + 20) { c.y = -20; c.on = Math.random() < .5; }
     });
   };
-  raf = requestAnimationFrame(frame);
-  later(() => cancelAnimationFrame(raf));
+  frame();
+  later(() => clearTimeout(timer));
 }
 
 // ---------- 数值变化：解码闪烁 ----------

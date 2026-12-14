@@ -53,10 +53,29 @@
   $('server').value = saved;
   if (native) $('ver').textContent = 'v' + native.version();
 
-  const err = new URLSearchParams(location.hash.slice(1)).get('err');
+  const hash = new URLSearchParams(location.hash.slice(1));
+  const err = hash.get('err');
   if (err) { $('err').textContent = err; $('err').hidden = false; }
   if (err && saved) $('retry').hidden = false;
   $('retry').onclick = () => native && native.reload();
+
+  // 放在桌边没人点「重试」，所以连不上时自动重试：10 秒、20 秒、40 秒……最长每分钟一次。
+  // 一碰输入框就停止倒计时，方便改地址。网络恢复时 App 也会自动重连。
+  // 只有网络或服务器出错（带 n）才自动重试；地址填错时不倒计时，免得把刚填的内容跳走
+  if (err && saved && native && hash.get('n')) {
+    const n = Math.max(1, Number(hash.get('n')) || 1);
+    let left = Math.min(60, 10 * 2 ** (n - 1));
+    const label = () => { $('retry').textContent = `重试（${left} 秒后自动）`; };
+    label();
+    const timer = setInterval(() => {
+      left -= 1;
+      if (left <= 0) { clearInterval(timer); native.reload(); return; }
+      label();
+    }, 1000);
+    const stop = () => { clearInterval(timer); $('retry').textContent = '重试'; };
+    $('server').addEventListener('focus', stop);
+    $('token').addEventListener('focus', stop);
+  }
 
   // 补全 https://，并保证以 / 结尾（网页用相对路径请求 api/）
   function normalize(raw) {

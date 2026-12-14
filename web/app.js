@@ -519,6 +519,7 @@ function checkAttentionAlert() {
   showAlert(s, false);
   if (chimedAlerts.get(s.key) !== s.updatedAt) {
     chimedAlerts.set(s.key, s.updatedAt);
+    wakeForAlert();
     playAlertTone();
   }
 }
@@ -610,13 +611,79 @@ function tick() {
   const now = new Date();
   $('#clock').textContent = hhmm(now);
   $('#date').textContent = now.toLocaleDateString(undefined, { month: 'long', day: 'numeric', weekday: 'long' });
-  const h = now.getHours();
-  $('#dimmer').classList.toggle('on', settings.dimNight && (h >= 23 || h < 7));
+  updateNight(now);
+  updateStatusBar();
   const ts = now.getTime();
   document.querySelectorAll('.timer[data-since]').forEach(el => {
     el.textContent = durClock(ts - Number(el.dataset.since));
   });
 }
+
+// ===== 夜间调暗 =====
+// 浏览器里只能盖一层黑色遮罩；在安卓 App 里由原生代码真正把背光调低。
+// 夜里有「需要确认」时临时亮起 60 秒，免得看不见。
+let nightWakeUntil = 0, lastBrightness = null;
+function isNightTime(now = new Date()) {
+  const h = now.getHours();
+  return !!settings.dimNight && (h >= 23 || h < 7);
+}
+function updateNight(now = new Date()) {
+  const dim = isNightTime(now) && Date.now() > nightWakeUntil;
+  const nativeDim = !!NATIVE?.setBrightness;
+  $('#dimmer').classList.toggle('on', dim);
+  $('#dimmer').classList.toggle('soft', dim && nativeDim); // 背光已调低，遮罩只需很淡
+  if (dim) document.documentElement.dataset.dim = '1'; // CSS 动画和特效粒子据此暂停
+  else delete document.documentElement.dataset.dim;
+  if (nativeDim) {
+    const want = dim ? 0.02 : -1; // -1 = 交还系统亮度
+    if (want !== lastBrightness) { lastBrightness = want; try { NATIVE.setBrightness(want); } catch { } }
+  }
+}
+function wakeForAlert() {
+  if (!isNightTime()) return;
+  nightWakeUntil = Date.now() + 60_000;
+  updateNight();
+}
+
+// ===== 状态横幅：与服务器断开 / 电脑太久没有上报 =====
+// 副屏最怕「看起来正常，其实数据早就停了」，所以过期时明确提示并把卡片变灰。
+let serverOffset = 0; // 服务器时钟 - 手机时钟，用来比较服务器记录的时间戳
+const STALE_MS = 5 * 60 * 1000;
+function lastReport() {
+  const times = Object.values(state.devices || {}).map(Number).filter(Boolean);
+  return times.length ? Math.max(...times) : 0;
+}
+function updateStatusBar() {
+  const bar = $('#statusBar');
+  if (!bar) return;
+  const now = Date.now();
+  let text = '', kind = '';
+  const silent = lastReport() ? now + serverOffset - lastReport() : 0;
+  if (token && silentFor() > 50_000) {
+    kind = 'bad';
+    text = lastMsg ? `与服务器断开，正在重连…（数据停在 ${ago(lastMsg)}）` : '连不上服务器，正在重试…';
+  } else if (silent > STALE_MS) {
+    kind = 'warn';
+    text = `电脑已 ${dur(silent)}没有上报，下面的数据可能已过期`;
+  }
+  document.documentElement.classList.toggle('stale', silent > STALE_MS);
+  if (bar.dataset.text !== text) {
+    bar.dataset.text = text;
+    bar.textContent = text ? (kind === 'bad' ? '⚠ ' : '') + text : '';
+    bar.className = 'status-bar ' + kind;
+    bar.hidden = !text;
+  }
+}
+
+// ===== 防烧屏：每 3 分钟把整个画面挪几个像素，肉眼几乎看不出来 =====
+const SHIFTS = [[0, 0], [3, 0], [3, 3], [0, 3], [-3, 3], [-3, 0], [-3, -3], [0, -3], [3, -3]];
+let shiftIndex = 0;
+setInterval(() => {
+  shiftIndex = (shiftIndex + 1) % SHIFTS.length;
+  const [x, y] = SHIFTS[shiftIndex];
+  document.documentElement.style.setProperty('--shift-x', x + 'px');
+  document.documentElement.style.setProperty('--shift-y', y + 'px');
+}, 3 * 60 * 1000);
 
 if (!isAdmin) document.getElementById('pgSettings')?.remove();
 const pager = $('#pager');
@@ -739,6 +806,17 @@ if (NATIVE) {
   if (csBtn) { csBtn.hidden = false; csBtn.onclick = () => NATIVE.openSetup(); }
   const qsBtn = $('#quickServerBtn');
   if (qsBtn) { qsBtn.hidden = false; qsBtn.onclick = () => NATIVE.openSetup(); }
+  // 桌面模式：设为默认桌面后，断电重启、按 Home 键都会直接回到看板
+  const hmBtn = $('#homeModeBtn');
+  if (hmBtn && NATIVE.openHomeSettings) {
+    const label = () => { hmBtn.textContent = NATIVE.isHomeModeEnabled?.() ? '退出桌面模式' : '桌面模式'; };
+    hmBtn.hidden = false; label();
+    hmBtn.onclick = () => {
+      if (NATIVE.isHomeModeEnabled?.()) NATIVE.disableHomeMode(); // 去掉入口，系统自动回到原来的桌面
+      else NATIVE.openHomeSettings(); // 启用入口并打开系统「默认桌面」设置
+      setTimeout(label, 500);
+    };
+  }
 }
 
 // ===== 数据连接 =====
@@ -751,10 +829,16 @@ let token = localStorage.getItem('aid_token');
 
 function setConn(kind, text) { $('#conn').className = 'conn ' + kind; $('#conn').title = text; }
 
-let es = null, lastMsg = 0;
+// lastMsg：最后一次真正收到服务器消息的时间；lastAttempt：最后一次尝试重连的时间。
+// 两者要分开，否则每次重连都会把「多久没收到消息」清零，断线提示就永远不出现。
+let es = null, lastMsg = 0, lastAttempt = 0;
+const bootAt = Date.now();
+const silentFor = () => Date.now() - (lastMsg || bootAt);
 function onState(data) {
   state = data;
   lastMsg = Date.now();
+  if (data.serverTime) serverOffset = data.serverTime - Date.now();
+  try { NATIVE?.markOnline?.(); } catch { } // 告诉 App 已连上，重置自动重试的退避
   applyServerSettings(state.settings);
   setConn('ok', '实时连接');
   render();
@@ -762,7 +846,7 @@ function onState(data) {
 function connect() {
   if (!token) { $('#login').hidden = false; return; }
   es?.close();
-  lastMsg = Date.now();
+  lastAttempt = Date.now();
   es = new EventSource(`api/stream?token=${encodeURIComponent(token)}`);
   es.addEventListener('state', e => onState(JSON.parse(e.data)));
   es.addEventListener('ping', () => { lastMsg = Date.now(); setConn('ok', '实时连接'); });
@@ -776,12 +860,12 @@ function connect() {
 }
 // 看门狗：50 秒没收到任何消息（被反向代理缓冲或连接假死），重新连接并主动拉一次最新数据
 setInterval(async () => {
-  if (!token || Date.now() - lastMsg < 50_000) return;
+  if (!token || silentFor() < 50_000 || Date.now() - lastAttempt < 15_000) return;
   setConn('bad', '重连中');
   connect();
   try { const r = await fetch(`api/state?token=${encodeURIComponent(token)}`); if (r.ok) onState(await r.json()); } catch { }
 }, 10_000);
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Date.now() - lastMsg > 25_000) connect(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && silentFor() > 25_000) connect(); });
 $('#loginForm').onsubmit = e => {
   e.preventDefault();
   token = $('#tokenInput').value.trim();

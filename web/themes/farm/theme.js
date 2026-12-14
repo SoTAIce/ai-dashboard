@@ -46,7 +46,7 @@ function particles() {
   later(() => cv.remove());
   const ctx = cv.getContext('2d');
   const PETAL = ['#ffb7d5', '#ffffff', '#ffe066', '#ff9ec4'];
-  let W = 0, H = 0, ps = [], raf = 0, last = 0;
+  let W = 0, H = 0, ps = [], timer = 0;
   const spawn = (p = {}) => Object.assign(p, {
     x: Math.random() * W, y: Math.random() * H, vx: .3 + Math.random() * .6, vy: .4 + Math.random() * .7,
     s: Math.random() < .5 ? 4 : 6, c: PETAL[(Math.random() * PETAL.length) | 0], ph: Math.random() * 6.3,
@@ -55,10 +55,10 @@ function particles() {
   // 半分辨率画布再放大，粒子自然是大像素
   cv.style.width = '100%'; cv.style.height = '100%';
   size(); listen(window, 'resize', size);
-  const frame = t => {
-    raf = requestAnimationFrame(frame);
-    if (t - last < 40 || document.hidden) return; // 约 25 帧
-    last = t;
+  // 用定时器而不是 requestAnimationFrame：后者在 120Hz 屏上每秒唤醒 120 次，24 小时常亮很费电
+  const frame = () => {
+    timer = setTimeout(frame, 40); // 约 25 帧
+    if (document.hidden || root.dataset.dim) return; // 后台或夜间调暗时不画
     ctx.clearRect(0, 0, W, H);
     const isNight = night > .5;
     for (const p of ps) {
@@ -80,8 +80,8 @@ function particles() {
       }
     }
   };
-  raf = requestAnimationFrame(frame);
-  later(() => cancelAnimationFrame(raf));
+  frame();
+  later(() => clearTimeout(timer));
 }
 
 // ---------- 数值上涨：弹跳 + 飘出 +N；会话完成：撒星星 ----------
