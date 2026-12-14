@@ -21,7 +21,7 @@ const STATUS_DEFAULTS = { good: '#0aac23', warning: '#fbb315', critical: '#dc3c3
 const DEFAULTS = {
   theme: 'night', accent: '', scale: 1,
   budgetClaude: '', budgetClaude7d: '', budgetGemini: '', budgetGemini7d: '',
-  usageWin: 'h5', alertSound: true, doneSound: true,
+  usageWin: 'h5', alertSound: true, doneSound: true, quotaAlert: true,
   wake: true, autoCycle: false, cycleSec: 20, dimNight: false, range: {},
 };
 // 仅在电脑端通过 #admin 或 ?admin=1 显示设置页；手机端完全隐藏设置页
@@ -261,7 +261,7 @@ function quota(source) {
   if (rl?.five_hour?.used_percentage != null) {
     const r = toMs(rl.five_hour.resets_at);
     h5 = makeRow('5 小时额度' + tag(rl.five_hour), pctOf(rl.five_hour), resetCountdown(r), false);
-    h5.resetsAt = r;
+    h5.resetsAt = r; h5.official = true;
   } else if (u) {
     const bud = Number(source === 'claude' ? settings.budgetClaude : settings.budgetGemini);
     if (bud > 0) {
@@ -274,11 +274,13 @@ function quota(source) {
   if (rl?.seven_day?.used_percentage != null) {
     const r = toMs(rl.seven_day.resets_at);
     d7 = makeRow('7 天额度' + tag(rl.seven_day), pctOf(rl.seven_day), resetCountdown(r), false);
-    d7.resetsAt = r;
+    d7.resetsAt = r; d7.official = true;
   } else if (u) {
     const bud7 = Number(source === 'claude' ? settings.budgetClaude7d : settings.budgetGemini7d);
     if (bud7 > 0) d7 = makeRow('7 天', (u.windows.d7.tokens || 0) / bud7 * 100, '', true);
   }
+  if (h5) h5.win = 'five_hour';
+  if (d7) d7.win = 'seven_day';
   return { u, h5, d7, color: `var(--${source})` };
 }
 
@@ -310,6 +312,21 @@ function healthHtml(source) {
   const when = h.lastOk ? `数字停在 ${ago(h.lastOk - serverOffset)}` : '还没读到过额度';
   return `<div class="src-health${h.err ? ' err' : ''}" title="${esc(msg)}"><span class="sh-msg">⚠ ${esc(msg)}</span><span class="sh-when">${esc(when)}</span></div>`;
 }
+const sourceOk = source => { const h = sourceHealth(source); return !h.err && !h.stale; };
+
+// ===== 用完预测：按服务器记下的最近额度样本算速度 =====
+// 只对官方额度做（估算值没有历史）；数据过期或读取出错时不预测，免得拿旧速度吓人。
+function forecastFor(source, row) {
+  if (!row?.official || !sourceOk(source)) return null;
+  const samples = state.limits?.[source]?.history?.[row.win]?.samples;
+  return AidQuota.forecast(samples, { win: row.win, now: Date.now() + serverOffset, pct: row.pct, resetsAt: row.resetsAt });
+}
+function forecastHtml(f, { showIdle = false } = {}) {
+  if (!f) return '';
+  if (f.kind === 'idle') return showIdle ? `<div class="forecast idle">最近没有消耗额度</div>` : '';
+  const warn = f.kind === 'out';
+  return `<div class="forecast ${warn ? 'out' : 'safe'}">${warn ? '⏱ ' : ''}${esc(AidQuota.forecastText(f))}</div>`;
+}
 
 // ===== 渲染 =====
 let state = {};
@@ -328,6 +345,10 @@ function renderOverviewProvider(source) {
     h5 ? `<span class="q-chip" style="--c:${color}">5h 剩 ${h5.left}%${reset5 ? ' · ' + reset5 : ''}</span>` : '',
     d7 ? `<span class="q-chip" style="--c:${color}">7d 剩 ${d7.left}%${reset7 ? ' · ' + reset7 : ''}</span>` : '',
   ].filter(Boolean).join('');
+  // 总览只在「重置前会用完」时提一句，哪个窗口先用完就说哪个
+  const outs = [h5, d7].map(r => r && { r, f: forecastFor(source, r) }).filter(x => x?.f?.kind === 'out').sort((a, b) => a.f.etaMs - b.f.etaMs);
+  const ovForecast = outs.length
+    ? `<div class="forecast out">⏱ ${outs[0].r.win === 'seven_day' ? '7d' : '5h'} ${esc(AidQuota.forecastText(outs[0].f))}</div>` : '';
   const footHtml = (h5 || d7)
     ? `<div class="kv"><div class="v">${u?.windows?.today?.msgs ?? '—'}</div><div class="k">今日对话</div></div>
        <div class="kv"><div class="v">${u?.windows?.h5?.msgs ?? '—'}</div><div class="k">近 5h 轮次</div></div>`
@@ -343,6 +364,7 @@ function renderOverviewProvider(source) {
       </div>
     </div>
     ${chips ? `<div class="ov-quota-row">${chips}</div>` : (reset5 ? `<div class="muted small" style="margin-bottom:4px">${esc(reset5)}</div>` : '')}
+    ${ovForecast}
     ${healthHtml(source)}
     <div class="foot">${footHtml}</div>`;
 }
@@ -382,6 +404,7 @@ function renderUsageProvider(source) {
           ${u?.models?.[0] ? `<span class="us-model">${esc(u.models[0].model)}</span>` : ''}
         </div>
         ${remainHtml}
+        ${forecastHtml(forecastFor(source, row), { showIdle: true })}
         ${healthHtml(source)}
         <div class="us-inline">
           <span>今日 <b>${w.today.msgs} 轮</b></span>
@@ -543,6 +566,7 @@ function hideAlert(remember = false) {
   if (remember && alertSession && !alertPreview) dismissedAlerts.set(alertSession.key, alertSession.updatedAt);
   alertSession = null; alertPreview = false;
   $('#alertOverlay').hidden = true;
+  showNextQuotaAlert();
 }
 function checkAttentionAlert() {
   if (alertPreview) return;
@@ -570,6 +594,90 @@ $('#testAlert')?.addEventListener('click', () => {
 document.addEventListener('pointerdown', () => {
   if (audioCtx?.state === 'suspended') audioCtx.resume().catch(() => {});
 }, { passive: true });
+
+// ===== 额度预警：跨过 80% / 95% 各弹一次，窗口重置后重新计 =====
+// 记录存在本机，刷新页面不会重复提醒。数据过期或读取出错时不判断，免得拿旧数字误报。
+const QUOTA_REC_KEY = 'aid_quota_alerts';
+const quotaRecs = JSON.parse(localStorage.getItem(QUOTA_REC_KEY) || '{}');
+let quotaAlertQueue = [], quotaAlertShown = null, quotaAlertTimer = null;
+function playQuotaTone(level) {
+  try {
+    audioCtx ||= new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    const now = audioCtx.currentTime;
+    // 下行音，和「需要确认」的上行音区分开；95% 多响一声
+    const notes = level >= 95 ? [[987.77, 0], [783.99, .2], [587.33, .4]] : [[880, 0], [659.25, .2]];
+    notes.forEach(([freq, off]) => {
+      const osc = audioCtx.createOscillator(), gain = audioCtx.createGain();
+      osc.type = 'sine'; osc.frequency.setValueAtTime(freq, now + off);
+      gain.gain.setValueAtTime(.001, now + off);
+      gain.gain.exponentialRampToValueAtTime(.16, now + off + .02);
+      gain.gain.exponentialRampToValueAtTime(.001, now + off + .3);
+      osc.connect(gain); gain.connect(audioCtx.destination);
+      osc.start(now + off); osc.stop(now + off + .32);
+    });
+  } catch {}
+}
+function checkQuotaAlerts() {
+  let changed = false;
+  for (const source of ['claude', 'gemini']) {
+    if (!sourceOk(source)) continue;
+    const q = quota(source);
+    for (const row of [q.h5, q.d7]) {
+      if (!row) continue;
+      const key = `${source}:${row.win}`;
+      const { fire, rec } = AidQuota.checkLevel(quotaRecs[key], { pct: row.pct, resetsAt: row.resetsAt });
+      if (JSON.stringify(rec) !== JSON.stringify(quotaRecs[key])) { quotaRecs[key] = rec; changed = true; }
+      if (fire && settings.quotaAlert) {
+        quotaAlertQueue = quotaAlertQueue.filter(a => a.key !== key); // 同一窗口只留最新一条
+        quotaAlertQueue.push({ key, source, row, level: fire, f: forecastFor(source, row) });
+      }
+    }
+  }
+  if (changed) localStorage.setItem(QUOTA_REC_KEY, JSON.stringify(quotaRecs));
+  showNextQuotaAlert();
+}
+function showQuotaAlert(a, isPreview = false) {
+  quotaAlertShown = a;
+  const crit = a.level >= 95;
+  const winName = a.row.win === 'seven_day' ? '7 天' : '5 小时';
+  $('#quotaAlert').classList.toggle('crit', crit);
+  $('#quotaAvatar').innerHTML = `<img src="${avatarFor(a.source)}" alt="">`;
+  $('#quotaTag').textContent = crit ? '⛔ 额度即将用完' : '⚠ 额度接近上限';
+  $('#quotaTitle').textContent = `${NAMES[a.source]} ${winName}额度已用 ${a.row.pct}%`;
+  $('#quotaSub').textContent = [`剩 ${a.row.left}%`, resetCountdown(a.row.resetsAt), isPreview ? '提醒预览' : ''].filter(Boolean).join(' · ');
+  const fText = AidQuota.forecastText(a.f);
+  $('#quotaMsg').textContent = fText ? fText + '。' : (crit ? '额度快见底了，注意安排剩下的任务。' : '已用过八成，注意安排剩下的任务。');
+  $('#quotaAlert').hidden = false;
+  clearTimeout(quotaAlertTimer);
+  quotaAlertTimer = setTimeout(() => hideQuotaAlert(), 5 * 60_000); // 没人在跟前也别一直挡着看板，卡片上的标记还在
+  if (isPreview || !isNightTime()) playQuotaTone(a.level); // 夜间调暗时段只弹窗不出声
+}
+function hideQuotaAlert() {
+  clearTimeout(quotaAlertTimer);
+  quotaAlertShown = null;
+  $('#quotaAlert').hidden = true;
+  showNextQuotaAlert();
+}
+function showNextQuotaAlert() {
+  // 「需要确认」更急，先让它；一次只弹一个
+  if (quotaAlertShown || alertSession || !quotaAlertQueue.length) return;
+  showQuotaAlert(quotaAlertQueue.shift());
+}
+$('#quotaDismiss')?.addEventListener('click', () => hideQuotaAlert());
+$('#quotaOpen')?.addEventListener('click', () => {
+  const a = quotaAlertShown;
+  hideQuotaAlert();
+  if (a) { settings.usageWin = a.row.win === 'seven_day' ? 'd7' : 'h5'; saveSettings(false); render(); }
+  const i = pages.findIndex(p => p.matches('.usage-page'));
+  if (i >= 0) goTo(i);
+});
+$('#quotaAlert')?.addEventListener('click', e => { if (e.target === $('#quotaAlert')) hideQuotaAlert(); });
+$('#testQuotaAlert')?.addEventListener('click', () => {
+  const resetsAt = Date.now() + 2 * 3600_000;
+  showQuotaAlert({ key: '__preview', source: 'claude', level: 95, row: { win: 'five_hour', pct: 96, left: 4, resetsAt },
+    f: { kind: 'out', etaMs: 25 * 60_000 } }, true);
+});
 
 // ===== 会话详情弹窗 =====
 let detailKey = null, detailUpdated = 0;
@@ -635,6 +743,7 @@ function render() {
   renderOverviewProvider('gemini');
   renderUsagePage();
   renderSessions();
+  checkQuotaAlerts();
   renderSettingsInfo();
   requestAnimationFrame(() => { drawCharts(); document.dispatchEvent(new Event('aid:render')); });
 }
@@ -762,7 +871,7 @@ let lastTouch = Date.now(), lastCycle = Date.now();
 ['pointerdown', 'scroll'].forEach(ev => pager.addEventListener(ev, () => { lastTouch = Date.now(); }, { passive: true }));
 setInterval(() => {
   const every = Math.max(5, Number(settings.cycleSec) || 20) * 1000;
-  if (!settings.autoCycle || detailKey || alertSession || Date.now() - lastTouch < 60000 || Date.now() - lastCycle < every) return;
+  if (!settings.autoCycle || detailKey || alertSession || quotaAlertShown || Date.now() - lastTouch < 60000 || Date.now() - lastCycle < every) return;
   lastCycle = Date.now();
   const cycleCount = isAdmin ? pages.length - 1 : pages.length;
   goTo((current + 1) % cycleCount); // 自动翻页不经过「设置」页
@@ -834,7 +943,7 @@ function buildSettings() {
     $('#' + id).value = settings[id];
     $('#' + id).onchange = e => { settings[id] = e.target.value; saveSettings(true); render(); };
   }
-  for (const id of ['wake', 'alertSound', 'doneSound', 'autoCycle', 'dimNight']) {
+  for (const id of ['wake', 'alertSound', 'quotaAlert', 'doneSound', 'autoCycle', 'dimNight']) {
     $('#' + id).checked = !!settings[id];
     $('#' + id).onchange = e => { settings[id] = e.target.checked; saveSettings(true); updateWake(); tick(); };
   }
