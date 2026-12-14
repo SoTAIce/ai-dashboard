@@ -139,3 +139,7 @@
   [data-fx=farm] *, [data-fx=farm] *::before { animation: none !important; }
   .fm-particles { display: none; }
 }
+
+/* ---------- 额度预警：80% 用麦黄、95% 才用红色；用完预测用像素字 ---------- */
+[data-fx=farm] .quota-modal:not(.crit) .alert-card { border-color: var(--warning); }
+[data-fx=farm] .forecast { font-family: var(--pixfont); }
