@@ -286,6 +286,8 @@ html[data-dim] *, html[data-dim] *::before, html[data-dim] *::after { animation-
 }
 .status-bar.bad { background: color-mix(in oklab, var(--critical) 20%, var(--card)); color: var(--critical); border-color: color-mix(in oklab, var(--critical) 55%, transparent); }
 /* 数据过期时卡片变灰，避免把旧数字当成当前状态 */
+html.has-banner .page { padding-top: calc(env(safe-area-inset-top) + 50px); }
+.page { transition: padding-top .3s ease; }
 html.stale .ov-provider, html.stale .us-card { filter: grayscale(.75); opacity: .72; transition: filter .6s, opacity .6s; }
 /* 单个来源读取失败 / 太久没更新：只把这张卡的额度数字变灰，并写明怎么修、数字停在什么时候 */
 .src-stale .ov-quota-row, .src-stale .ring, .src-stale .us-remain { filter: grayscale(.85); opacity: .55; transition: filter .6s, opacity .6s; }

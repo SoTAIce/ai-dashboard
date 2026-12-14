@@ -698,8 +698,9 @@ function updateStatusBar() {
   } else if (silent > STALE_MS) {
     kind = 'warn';
     text = `电脑已 ${dur(silent)}没有上报，下面的数据可能已过期`;
-  } else {
-    // 电脑在线，但某个来源读不到：把最该处理的那条放到横幅上（读取失败优先于单纯没更新）
+  } else if (!pages[current]?.matches('.overview, .usage-page')) {
+    // 电脑在线，但某个来源读不到：把最该处理的那条放到横幅上（读取失败优先于单纯没更新）。
+    // 总览和统计页的卡片上已经写了，就不在横幅上重复。
     const probs = ['claude', 'gemini'].map(sourceProblem).filter(Boolean).sort((a, b) => !!b.err - !!a.err);
     if (probs.length) {
       kind = 'warn';
@@ -712,6 +713,7 @@ function updateStatusBar() {
     bar.textContent = text ? (kind === 'bad' ? '⚠ ' : '') + text : '';
     bar.className = 'status-bar ' + kind;
     bar.hidden = !text;
+    document.documentElement.classList.toggle('has-banner', !!text); // 页面整体下移，横幅不压住卡片标题
   }
 }
 
