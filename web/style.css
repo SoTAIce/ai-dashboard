@@ -268,6 +268,25 @@ input[type=checkbox] { width: 18px; height: 18px; }
 .login input { width: 100%; }
 .dimmer { position: fixed; inset: 0; background: #000; opacity: 0; pointer-events: none; z-index: 30; transition: opacity 1s; }
 .dimmer.on { opacity: .6; }
+.dimmer.on.soft { opacity: .25; } /* App 里背光已经调低，遮罩只需很淡 */
+
+/* 夜间调暗时暂停所有 CSS 动画，省电也不打扰 */
+html[data-dim] *, html[data-dim] *::before, html[data-dim] *::after { animation-play-state: paused !important; }
+
+/* 防烧屏：整个画面每隔几分钟微移几像素 */
+.pager, .rail { transform: translate(var(--shift-x, 0px), var(--shift-y, 0px)); transition: transform 3s ease; }
+
+/* 状态横幅：与服务器断开 / 电脑太久没有上报 */
+.status-bar {
+  position: fixed; z-index: 24; top: calc(env(safe-area-inset-top) + 8px); left: 50%; transform: translateX(-50%);
+  max-width: calc(100% - 140px); padding: 6px 14px; border-radius: 999px; font-size: .82em; font-weight: 600;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none;
+  background: color-mix(in oklab, var(--warning) 22%, var(--card)); color: var(--warning-ink, var(--warning));
+  border: 1px solid color-mix(in oklab, var(--warning) 55%, transparent); box-shadow: 0 4px 14px rgba(0,0,0,.25);
+}
+.status-bar.bad { background: color-mix(in oklab, var(--critical) 20%, var(--card)); color: var(--critical); border-color: color-mix(in oklab, var(--critical) 55%, transparent); }
+/* 数据过期时卡片变灰，避免把旧数字当成当前状态 */
+html.stale .ov-provider, html.stale .us-card { filter: grayscale(.75); opacity: .72; transition: filter .6s, opacity .6s; }
 
 /* ---------- 会话详情弹窗 ---------- */
 .modal {

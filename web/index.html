@@ -87,6 +87,7 @@
   </section>
 </main>
 
+<div class="status-bar" id="statusBar" hidden role="status" aria-live="polite"></div>
 <div class="dimmer" id="dimmer"></div>
 
 <div class="modal" id="themeModal" hidden>
@@ -94,6 +95,7 @@
     <div class="modal-head">
       <div class="modal-title"><span>选择皮肤</span></div>
       <div style="display:flex;gap:8px">
+        <button class="ghost" id="homeModeBtn" hidden title="设为默认桌面后，开机和按 Home 键都会直接打开看板">桌面模式</button>
         <button class="ghost" id="quickServerBtn" hidden>更换服务器</button>
         <button class="ghost" id="themeModalClose">关闭</button>
       </div>

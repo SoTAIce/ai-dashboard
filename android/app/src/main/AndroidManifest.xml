@@ -2,6 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- 监听网络恢复，断网后自动重连看板 -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <!-- usesCleartextTraffic：允许填 http:// 地址做局域网测试；正式使用请用 https -->
     <application
@@ -24,5 +26,19 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- 桌面模式（默认关闭）：在看板里点「桌面模式」后才启用，然后可在系统设置里把看板设为默认桌面，
+             这样断电重启、按 Home 键都会直接回到看板。安卓 10 起不允许应用开机后自己弹出界面，这是最可靠的方式。 -->
+        <activity-alias
+            android:name=".HomeAlias"
+            android:targetActivity=".MainActivity"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity-alias>
     </application>
 </manifest>

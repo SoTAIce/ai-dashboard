@@ -2,12 +2,20 @@ package local.aidashboard;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.content.ComponentName;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.net.ConnectivityManager;
+import android.net.Network;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.Settings;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
@@ -32,6 +40,10 @@ public class MainActivity extends Activity {
 
     private WebView web;
     private SharedPreferences prefs;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    /** 连续连不上服务器的次数，传给设置页决定多久后自动重试；成功打开看板后清零 */
+    private int failures = 0;
+    private ConnectivityManager.NetworkCallback netCallback;
 
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     @Override
@@ -67,13 +79,38 @@ public class MainActivity extends Activity {
         String server = prefs.getString(KEY_SERVER, null);
         if (server == null) showSetup(null);
         else web.loadUrl(server);
+
+        watchNetwork();
+    }
+
+    /** 网络恢复时，如果正停在「连不上服务器」的设置页，自动重新打开看板 */
+    private void watchNetwork() {
+        if (Build.VERSION.SDK_INT < 24) return;
+        ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+        if (cm == null) return;
+        netCallback = new ConnectivityManager.NetworkCallback() {
+            @Override
+            public void onAvailable(Network network) {
+                main.postDelayed(() -> {
+                    String url = web.getUrl();
+                    if (url != null && url.startsWith(SETUP_URL) && prefs.getString(KEY_SERVER, null) != null) {
+                        web.loadUrl(prefs.getString(KEY_SERVER, null));
+                    }
+                }, 2000); // 等网络真正可用
+            }
+        };
+        try { cm.registerDefaultNetworkCallback(netCallback); } catch (Exception ignored) { netCallback = null; }
     }
 
     // ---------- 页面切换 ----------
 
     private void showSetup(String error) {
         String url = SETUP_URL;
-        if (error != null) url += "#err=" + Uri.encode(error);
+        if (error != null) {
+            failures++;
+            // n 告诉设置页这是第几次失败，用来决定自动重试的等待时间
+            url += "#err=" + Uri.encode(error) + "&n=" + failures;
+        }
         web.loadUrl(url);
     }
 
@@ -124,6 +161,12 @@ public class MainActivity extends Activity {
             if (Build.VERSION.SDK_INT < 23 && failingUrl != null && !failingUrl.startsWith(SETUP_URL)) {
                 showSetup("连不上服务器：" + description);
             }
+        }
+
+        @Override
+        public void onPageFinished(WebView view, String url) {
+            // 看板成功打开，重置失败计数
+            if (url != null && !url.startsWith(SETUP_URL) && isOurPage(Uri.parse(url))) failures = 0;
         }
 
         @Override
@@ -183,10 +226,54 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> MainActivity.this.setKeepScreenOn(on));
         }
 
+        /** 夜间调暗：0~1 之间是固定亮度，负数表示交还系统亮度 */
+        @JavascriptInterface
+        public void setBrightness(final float level) {
+            runOnUiThread(() -> {
+                WindowManager.LayoutParams lp = getWindow().getAttributes();
+                lp.screenBrightness = level < 0
+                        ? WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                        : Math.max(0.01f, Math.min(1f, level));
+                getWindow().setAttributes(lp);
+            });
+        }
+
+        /** 桌面模式：开启后可以在系统里把看板设为默认桌面，开机和按 Home 键都会直接打开它 */
+        @JavascriptInterface
+        public boolean isHomeModeEnabled() {
+            return getPackageManager().getComponentEnabledSetting(homeAlias())
+                    == PackageManager.COMPONENT_ENABLED_STATE_ENABLED;
+        }
+
+        @JavascriptInterface
+        public void openHomeSettings() {
+            runOnUiThread(() -> {
+                // 先启用「可作为桌面」的入口（默认关闭，避免一装上就弹出选择桌面的对话框）
+                getPackageManager().setComponentEnabledSetting(homeAlias(),
+                        PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP);
+                try {
+                    startActivity(new Intent(Settings.ACTION_HOME_SETTINGS));
+                } catch (Exception e) {
+                    try { startActivity(new Intent(Settings.ACTION_SETTINGS)); } catch (Exception ignored) { }
+                }
+            });
+        }
+
+        /** 关闭桌面模式：去掉「可作为桌面」的入口，系统会回到原来的桌面 */
+        @JavascriptInterface
+        public void disableHomeMode() {
+            runOnUiThread(() -> getPackageManager().setComponentEnabledSetting(homeAlias(),
+                    PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP));
+        }
+
         @JavascriptInterface
         public String version() {
             return BuildConfig.VERSION_NAME;
         }
+    }
+
+    private ComponentName homeAlias() {
+        return new ComponentName(MainActivity.this, getPackageName() + ".HomeAlias");
     }
 
     // ---------- 全屏与常亮 ----------
@@ -243,6 +330,11 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (netCallback != null && Build.VERSION.SDK_INT >= 24) {
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            try { if (cm != null) cm.unregisterNetworkCallback(netCallback); } catch (Exception ignored) { }
+        }
+        main.removeCallbacksAndMessages(null);
         web.destroy();
         super.onDestroy();
     }
