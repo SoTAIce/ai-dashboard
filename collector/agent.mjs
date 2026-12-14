@@ -39,6 +39,7 @@ function loadConfig() {
   return {
     chainStatusline: cfg.chainStatusline || '',
     antigravity: cfg.antigravity || {},
+    claudeProxy: cfg.claudeProxy || '',
     server: (process.env.AID_SERVER || cfg.server || '').replace(/\/+$/, ''),
     token: process.env.AID_TOKEN || cfg.token || '',
     device: process.env.AID_DEVICE || cfg.device || os.hostname(),
@@ -321,17 +322,60 @@ async function runStatusline() {
 // ---------- Antigravity 额度（调用官方 agy CLI：`agy usage --json`） ----------
 function run(cmd, args, timeout = 30000) {
   return new Promise(resolve => {
-    execFile(cmd, args, { timeout, windowsHide: true, maxBuffer: 8 * 1024 * 1024 }, (err, stdout) => resolve(err ? '' : String(stdout)));
+    execFile(cmd, args, { timeout, windowsHide: true, maxBuffer: 8 * 1024 * 1024 },
+      (err, stdout, stderr) => resolve({ out: err ? '' : String(stdout), err, stderr: String(stderr || '') }));
   });
+}
+
+// ---------- 数据来源出错：分类成看板上照着做就能修好的提示 ----------
+// 以前这些错误只写进本地 agent.log，电脑照常上报，看板不报警，额度数字却悄悄停住了。
+class SourceError extends Error {
+  constructor(code, hint, detail) {
+    super(detail ? `${hint}（${detail}）` : hint);
+    this.code = code; this.hint = hint;
+  }
+}
+const SOURCE_STATUS = path.join(DATA_DIR, 'source-status.json');
+function readSourceStatus() {
+  return parse(fs.existsSync(SOURCE_STATUS) ? fs.readFileSync(SOURCE_STATUS, 'utf8') : '{}') || {};
+}
+// 记下每个来源最后一次成功的时间；出错时连同它一起上报，看板据此说明数字停在什么时候
+function markSource(source, err) {
+  const all = readSourceStatus();
+  const prev = all[source] || {};
+  all[source] = err
+    ? { okAt: prev.okAt || null, errorAt: Date.now(), code: err.code || 'error', hint: err.hint || err.message }
+    : { okAt: Date.now() };
+  try { fs.writeFileSync(SOURCE_STATUS, JSON.stringify(all)); } catch { }
+  return all[source];
+}
+async function reportSourceError(source, label, err) {
+  log(`${label} 额度读取失败：${err.message}`);
+  const st = markSource(source, err);
+  try {
+    await post('/api/limits', {
+      source, sentAt: Date.now(),
+      error: { code: st.code, hint: String(st.hint).slice(0, 160), lastOkAt: st.okAt },
+    });
+  } catch (e) { log(`上报 ${label} 读取错误失败：${e.message}`); }
 }
 
 async function fetchAntigravity(debug) {
   const bin = CFG.antigravity.bin || (process.platform === 'win32' ? 'agy.exe' : 'agy');
-  const out = await run(bin, ['usage', '--json'], 30000);
-  if (debug) console.log('agy usage --json 原始返回：\n' + (out || '(空，请确认 agy 在 PATH 中且已登录)'));
+  const { out, err, stderr } = await run(bin, ['usage', '--json'], 30000);
+  if (debug) console.log('agy usage --json 原始返回：\n' + (out || `(空，请确认 agy 在 PATH 中且已登录)${stderr ? '\n' + stderr : ''}`));
+  if (err?.code === 'ENOENT') throw new SourceError('agy_missing', `找不到 ${bin} 命令，装好 Antigravity 命令行或在配置里填 antigravity.bin`);
+  if (err?.killed) throw new SourceError('agy_timeout', 'agy usage 30 秒没响应，打开一下 Antigravity 再看');
+  if (err) {
+    const why = (stderr || err.message).replace(/\s+/g, ' ').trim().slice(0, 80);
+    if (/log ?in|sign ?in|auth|登录|unauthori[sz]ed|401/i.test(why)) throw new SourceError('agy_login', 'Antigravity 没登录，打开 Antigravity 登录一下', why);
+    throw new SourceError('agy_failed', 'agy usage 运行出错，打开一下 Antigravity；还不行就运行 node agent.mjs antigravity 查看', why);
+  }
   const json = parse(out);
   const groups = json?.command?.data?.groups;
-  if (!Array.isArray(groups) || !groups.length) return null;
+  if (!Array.isArray(groups) || !groups.length) {
+    throw new SourceError('agy_format', '接口没返回额度，可能 agy 版本变了，运行 node agent.mjs antigravity 查看');
+  }
   const items = [];
   for (const g of groups) {
     for (const b of g.buckets || []) {
@@ -348,7 +392,7 @@ async function fetchAntigravity(debug) {
       });
     }
   }
-  if (!items.length) return null;
+  if (!items.length) throw new SourceError('agy_format', '接口没返回额度，可能 agy 版本变了，运行 node agent.mjs antigravity 查看');
   items.sort((a, b) => (a.window === b.window ? b.usedPct - a.usedPct : a.window === '5h' ? -1 : 1));
   return { items };
 }
@@ -367,11 +411,14 @@ function toRateLimits(items) {
 }
 
 async function collectAntigravity() {
-  try {
-    const r = await fetchAntigravity(false);
-    if (r) await post('/api/limits', { source: 'gemini', limits: { rate_limits: toRateLimits(r.items) }, items: r.items, plan: r.plan });
-    return r;
-  } catch (err) { log(`Antigravity 额度读取失败：${err.message}`); return null; }
+  if (CFG.antigravity.enabled === false) return null; // 不用 Antigravity 的电脑可在配置里关掉，免得一直报错
+  let r;
+  try { r = await fetchAntigravity(false); }
+  catch (err) { await reportSourceError('gemini', 'Antigravity', err); return null; }
+  markSource('gemini');
+  try { await post('/api/limits', { source: 'gemini', limits: { rate_limits: toRateLimits(r.items) }, items: r.items, plan: r.plan }); }
+  catch (err) { log(`Antigravity 额度上报失败：${err.message}`); }
+  return r;
 }
 
 // ---------- Claude 额度（官方 OAuth 用量接口，后台每分钟读一次，不用等会话） ----------
@@ -491,7 +538,7 @@ function resolveClaudeProxy() {
 // 强制经本机 HTTP 代理建立 CONNECT 隧道请求 Anthropic，代理未开/失败时直接中止，绝不降级直连
 function httpsGetViaProxy(urlStr, headers, proxyUrl, timeoutMs = 15000) {
   return new Promise((resolve, reject) => {
-    if (!proxyUrl) return reject(new Error('未配置本地代理，已拒绝直连 Anthropic'));
+    if (!proxyUrl) return reject(new SourceError('proxy', '没配置本地代理，已拒绝直连 Anthropic'));
     const target = new URL(urlStr);
     const proxy = new URL(proxyUrl);
     const targetPort = Number(target.port) || 443;
@@ -505,11 +552,14 @@ function httpsGetViaProxy(urlStr, headers, proxyUrl, timeoutMs = 15000) {
       path: `${target.hostname}:${targetPort}`,
       headers: { Host: `${target.hostname}:${targetPort}` },
     });
-    const timer = setTimeout(() => { connectReq.destroy(); finish(new Error(`本地代理 ${proxy.hostname}:${proxyPort} 超时（已拒绝直连）`)); }, timeoutMs);
+    const proxyErr = detail => new SourceError('proxy', `本地代理 ${proxy.hostname}:${proxyPort} 连不上，打开代理软件后会自动恢复`, detail);
+    const timer = setTimeout(() => { connectReq.destroy(); finish(proxyErr('超时，已拒绝直连')); }, timeoutMs);
     connectReq.on('connect', (res, socket) => {
+      // 隧道连接被重置时不能抛成未处理的 error，否则整个后台采集进程会崩掉
+      socket.on('error', err => finish(new SourceError('network', '连不上 Anthropic 用量接口，检查一下代理线路', err.message)));
       if (res.statusCode !== 200) {
         socket.destroy();
-        return finish(new Error(`本地代理拒绝隧道（HTTP ${res.statusCode}），已中止直连`));
+        return finish(proxyErr(`代理拒绝隧道 HTTP ${res.statusCode}，已中止直连`));
       }
       const req = https.request({
         hostname: target.hostname,
@@ -525,10 +575,10 @@ function httpsGetViaProxy(urlStr, headers, proxyUrl, timeoutMs = 15000) {
         resp.on('end', () => finish(null, { status: resp.statusCode || 0, body: Buffer.concat(chunks).toString('utf8') }));
         resp.on('error', err => finish(err));
       });
-      req.on('error', err => finish(err));
+      req.on('error', err => finish(new SourceError('network', '连不上 Anthropic 用量接口，检查一下代理线路', err.message)));
       req.end();
     });
-    connectReq.on('error', err => finish(new Error(`本地代理 ${proxy.hostname}:${proxyPort} 未启动或不可达（已拒绝直连）：${err.message}`)));
+    connectReq.on('error', err => finish(proxyErr(`未启动或不可达，已拒绝直连：${err.message}`)));
     connectReq.end();
   });
 }
@@ -539,7 +589,11 @@ async function fetchClaudeLimits(debug) {
   const all = [claudeCliToken(), ...(await claudeDesktopTokens())].filter(Boolean);
   const tokens = all.filter(fresh).filter((t, i, a) => a.findIndex(x => x.token === t.token) === i);
   if (debug) console.log(`强制代理：${proxyUrl}\n找到 ${all.length} 个令牌，未过期 ${tokens.length} 个：${tokens.map(t => t.from).join('、') || '无'}`);
-  if (!tokens.length) throw new Error(all.length ? '令牌都已过期：打开一下 Claude 桌面版或 Claude Code 让它续期' : '没找到 Claude 登录令牌');
+  if (!tokens.length) {
+    throw all.length
+      ? new SourceError('token_expired', '令牌已过期，打开一下 Claude 桌面版或 Claude Code 让它续期')
+      : new SourceError('no_token', '没找到登录令牌，在这台电脑上登录 Claude Code 或 Claude 桌面版');
+  }
   let last = '';
   for (const t of tokens) {
     const res = await httpsGetViaProxy(CLAUDE_USAGE_URL, {
@@ -547,7 +601,8 @@ async function fetchClaudeLimits(debug) {
       'anthropic-beta': 'oauth-2025-04-20',
     }, proxyUrl, 15000);
     if (res.status === 401 || res.status === 403) { last = `${t.from} 的令牌被拒绝（${res.status}）`; continue; }
-    if (res.status < 200 || res.status >= 300) throw new Error(`用量接口返回 ${res.status}`);
+    if (res.status === 429) throw new SourceError('rate_limited', '用量接口限流（429），稍后自动重试');
+    if (res.status < 200 || res.status >= 300) throw new SourceError('http', `用量接口返回 ${res.status}，稍后自动重试`);
     const json = parse(res.body);
     if (debug) console.log('用量接口原始返回：\n' + JSON.stringify(json, null, 2));
     // utilization 是已用百分比；换成和状态栏 rate_limits 一样的格式（resets_at 用 Unix 秒）
@@ -556,18 +611,20 @@ async function fetchClaudeLimits(debug) {
     const rl = {};
     if (conv(json.five_hour)) rl.five_hour = conv(json.five_hour);
     if (conv(json.seven_day)) rl.seven_day = conv(json.seven_day);
-    if (!Object.keys(rl).length) throw new Error('用量接口没有返回 5h / 7d 额度');
+    if (!Object.keys(rl).length) throw new SourceError('bad_response', '用量接口没返回 5h / 7d 额度，运行 node agent.mjs claude 查看');
     return { rate_limits: rl, from: t.from };
   }
-  throw new Error(last || '没有可用的令牌');
+  throw new SourceError('token_rejected', '令牌被拒绝，重新登录一下 Claude 桌面版或 Claude Code', last);
 }
 
 async function collectClaudeLimits() {
-  try {
-    const r = await fetchClaudeLimits(false);
-    await post('/api/limits', { source: 'claude', limits: { rate_limits: r.rate_limits } });
-    return r;
-  } catch (err) { log(`Claude 额度读取失败：${err.message}`); return null; }
+  let r;
+  try { r = await fetchClaudeLimits(false); }
+  catch (err) { await reportSourceError('claude', 'Claude', err); return null; }
+  markSource('claude');
+  try { await post('/api/limits', { source: 'claude', limits: { rate_limits: r.rate_limits } }); }
+  catch (err) { log(`Claude 额度上报失败：${err.message}`); }
+  return r;
 }
 
 // ---------- 用量统计 ----------
@@ -901,9 +958,10 @@ async function runDoctor() {
   const agyCmds = Object.values(ah['ai-dashboard'] || {}).flat().flatMap(g => g.hooks ? g.hooks : [g]).map(h => String(h.command || ''));
   agyCmds.some(c => c.includes('agent.mjs')) ? ok(`hooks 已配置：${agyFile}`) : bad('没有找到 Antigravity hooks：请运行 setup');
   if (agyCmds.some(c => c.includes('\\'))) bad('Antigravity hooks 命令里有反斜杠路径：请重新运行 setup');
-  const r = await fetchAntigravity(false);
-  if (r) for (const it of r.items) ok(`额度 ${it.label}（${it.window === 'weekly' ? '每周' : '5 小时'}）已用 ${it.usedPct}%，${it.resetsAt ? new Date(it.resetsAt).toLocaleString() + ' 重置' : ''}`);
-  else bad('没读到额度：请先打开 Antigravity；仍不行就运行 node agent.mjs antigravity，把输出发给开发者');
+  try {
+    const r = await fetchAntigravity(false);
+    for (const it of r.items) ok(`额度 ${it.label}（${it.window === 'weekly' ? '每周' : '5 小时'}）已用 ${it.usedPct}%，${it.resetsAt ? new Date(it.resetsAt).toLocaleString() + ' 重置' : ''}`);
+  } catch (err) { bad(`没读到额度：${err.message}`); }
 
   console.log('\n[6] 后台采集');
   const age = fs.existsSync(BEAT) ? Date.now() - fs.statSync(BEAT).mtimeMs : Infinity;
@@ -922,8 +980,10 @@ const commands = {
     console.log('\n解析结果：', JSON.stringify(r.rate_limits, null, 2));
   },
   antigravity: async () => {
-    const r = await fetchAntigravity(true);
-    console.log('\n解析结果：', r ? JSON.stringify({ ...r, rate_limits: toRateLimits(r.items) }, null, 2) : '没有读到额度');
+    try {
+      const r = await fetchAntigravity(true);
+      console.log('\n解析结果：', JSON.stringify({ ...r, rate_limits: toRateLimits(r.items) }, null, 2));
+    } catch (err) { console.log(`\n没有读到额度：${err.message}`); }
   },
   setup: runSetup,
   autostart: () => runAutostart(arg === '--remove'),

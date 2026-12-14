@@ -282,6 +282,35 @@ function quota(source) {
   return { u, h5, d7, color: `var(--${source})` };
 }
 
+// ===== 每个数据来源自己的新鲜度：额度卡片各按各的 receivedAt 判断 =====
+// 电脑照常上报、但某个来源读取失败（令牌过期、接口变了）时，整页横幅不会出现，所以每张卡片要自己报。
+const LIMITS_STALE_MS = 15 * 60 * 1000; // Claude 额度每 5 分钟读一次，连续错过 3 次才算过期
+function sourceHealth(source) {
+  const lim = state.limits?.[source];
+  const rl = lim?.rate_limits;
+  const official = rl?.five_hour?.used_percentage != null || rl?.seven_day?.used_percentage != null;
+  // 官方额度看 limits.receivedAt；只有估算值时看用量统计的 receivedAt
+  const dataAt = official ? lim?.receivedAt : state.usage?.[source]?.receivedAt;
+  const now = Date.now() + serverOffset;
+  const age = dataAt ? Math.max(0, now - dataAt) : null;
+  const err = lim?.error || null;
+  const lastOk = Math.max(Number(lim?.receivedAt) || 0, Number(err?.lastOkAt) || 0) || null;
+  return { err, age, lastOk, stale: age != null && age > LIMITS_STALE_MS };
+}
+function sourceProblem(source) {
+  const h = sourceHealth(source);
+  if (h.err) return { ...h, text: `${NAMES[source]} 额度读取失败：${h.err.hint}` };
+  if (h.stale) return { ...h, text: `${NAMES[source]} 额度已 ${dur(h.age)}没更新，在电脑上运行 node agent.mjs doctor 查看` };
+  return null;
+}
+function healthHtml(source) {
+  const h = sourceHealth(source);
+  if (!h.err && !h.stale) return '';
+  const msg = h.err ? `读取失败：${h.err.hint}` : '额度没在更新，在电脑上运行 node agent.mjs doctor 查看';
+  const when = h.lastOk ? `数字停在 ${ago(h.lastOk - serverOffset)}` : '还没读到过额度';
+  return `<div class="src-health${h.err ? ' err' : ''}" title="${esc(msg)}"><span class="sh-msg">⚠ ${esc(msg)}</span><span class="sh-when">${esc(when)}</span></div>`;
+}
+
 // ===== 渲染 =====
 let state = {};
 
@@ -305,6 +334,7 @@ function renderOverviewProvider(source) {
     : `<div class="kv"><div class="v">${u?.windows?.today?.msgs ?? '—'}</div><div class="k">今日轮次</div></div>
        <div class="kv"><div class="v">${u?.windows?.h5?.msgs ?? '—'}</div><div class="k">近 5h 活跃</div></div>`;
   el.style.setProperty('--c', color);
+  el.classList.toggle('src-stale', sourceHealth(source).stale);
   el.innerHTML = `<div class="head"><i class="swatch" style="background:${color}"></i><span class="name">${NAMES[source]}</span>
       <span class="sub">${statusText}</span></div>
     <div class="avatar-stage">
@@ -313,6 +343,7 @@ function renderOverviewProvider(source) {
       </div>
     </div>
     ${chips ? `<div class="ov-quota-row">${chips}</div>` : (reset5 ? `<div class="muted small" style="margin-bottom:4px">${esc(reset5)}</div>` : '')}
+    ${healthHtml(source)}
     <div class="foot">${footHtml}</div>`;
 }
 
@@ -322,9 +353,10 @@ function renderUsageProvider(source) {
   const win = settings.usageWin === 'd7' ? 'd7' : 'h5';
   const row = win === 'd7' ? d7 : h5;
   el.style.setProperty('--c', color);
+  el.classList.toggle('src-stale', sourceHealth(source).stale);
   if (!u && !row) {
     el.innerHTML = `<div class="empty-state"><div><div class="eyebrow">${NAMES[source]}</div>
-      还没有收到用量数据</div></div>`;
+      还没有收到用量数据${healthHtml(source)}</div></div>`;
     return;
   }
   const w = u?.windows || { h5: { tokens: 0, msgs: 0 }, today: { tokens: 0, msgs: 0 }, d7: { tokens: 0, msgs: 0 } };
@@ -350,6 +382,7 @@ function renderUsageProvider(source) {
           ${u?.models?.[0] ? `<span class="us-model">${esc(u.models[0].model)}</span>` : ''}
         </div>
         ${remainHtml}
+        ${healthHtml(source)}
         <div class="us-inline">
           <span>今日 <b>${w.today.msgs} 轮</b></span>
           <span>5h <b>${fmt(w.h5.tokens)}</b></span>
@@ -665,6 +698,14 @@ function updateStatusBar() {
   } else if (silent > STALE_MS) {
     kind = 'warn';
     text = `电脑已 ${dur(silent)}没有上报，下面的数据可能已过期`;
+  } else if (!pages[current]?.matches('.overview, .usage-page')) {
+    // 电脑在线，但某个来源读不到：把最该处理的那条放到横幅上（读取失败优先于单纯没更新）。
+    // 总览和统计页的卡片上已经写了，就不在横幅上重复。
+    const probs = ['claude', 'gemini'].map(sourceProblem).filter(Boolean).sort((a, b) => !!b.err - !!a.err);
+    if (probs.length) {
+      kind = 'warn';
+      text = probs[0].text + (probs.length > 1 ? `（另有 ${probs.length - 1} 项）` : '');
+    }
   }
   document.documentElement.classList.toggle('stale', silent > STALE_MS);
   if (bar.dataset.text !== text) {
@@ -672,6 +713,7 @@ function updateStatusBar() {
     bar.textContent = text ? (kind === 'bad' ? '⚠ ' : '') + text : '';
     bar.className = 'status-bar ' + kind;
     bar.hidden = !text;
+    document.documentElement.classList.toggle('has-banner', !!text); // 页面整体下移，横幅不压住卡片标题
   }
 }
 

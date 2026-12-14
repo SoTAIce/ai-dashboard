@@ -144,15 +144,33 @@ function applyEvent(e) {
   state.feed.length = Math.min(state.feed.length, FEED_MAX);
 }
 
-// 额度：只在这次真的带了数据时才更新，避免新会话（还没收到回复时没有额度字段）把已有额度清空
+// 额度：只在这次真的带了数据时才更新，避免新会话（还没收到回复时没有额度字段）把已有额度清空。
+// receivedAt 只在收到真数据时刷新，看板按它判断每张额度卡片是否过期。
+// error：采集器读取这个来源失败（令牌过期、接口变了等），带上可照着做的提示；之后一收到真数据就清掉。
 function applyLimits(b) {
+  const now = Date.now();
   const src = str(b.source, 20) || 'claude';
   const prev = state.limits[src] || {};
-  const next = { ...prev, receivedAt: Date.now() };
+  const next = { ...prev };
   if (b.model) next.model = str(b.model, 80);
   const rl = b.limits?.rate_limits;
-  if (rl && typeof rl === 'object' && Object.keys(rl).length) next.rate_limits = { ...(prev.rate_limits || {}), ...rl };
-  if (Array.isArray(b.items)) { next.items = b.items.slice(0, 12); next.plan = str(b.plan, 60); } // Antigravity 各组模型的额度
+  const hasRl = !!(rl && typeof rl === 'object' && Object.keys(rl).length);
+  const hasItems = Array.isArray(b.items) && b.items.length > 0;
+  if (hasRl) next.rate_limits = { ...(prev.rate_limits || {}), ...rl };
+  if (hasItems) { next.items = b.items.slice(0, 12); next.plan = str(b.plan, 60); } // Antigravity 各组模型的额度
+  if (hasRl || hasItems) { next.receivedAt = now; delete next.error; }
+  if (b.error && typeof b.error === 'object') {
+    // 电脑时钟换算成服务器时钟
+    const offset = Number(b.sentAt) > 0 ? now - Number(b.sentAt) : 0;
+    const okAt = Number(b.error.lastOkAt) > 0 ? Math.min(now, Number(b.error.lastOkAt) + offset) : null;
+    next.error = {
+      code: str(b.error.code, 40) || 'error',
+      hint: str(b.error.hint, 160) || '读取失败',
+      at: now,
+      since: prev.error?.since || now, // 从什么时候开始一直失败
+      lastOkAt: okAt,
+    };
+  }
   state.limits[src] = next;
   if (b.session_id) {
     const s = state.sessions[`${src}:${b.session_id}`];

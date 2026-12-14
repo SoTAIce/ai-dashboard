@@ -286,7 +286,19 @@ html[data-dim] *, html[data-dim] *::before, html[data-dim] *::after { animation-
 }
 .status-bar.bad { background: color-mix(in oklab, var(--critical) 20%, var(--card)); color: var(--critical); border-color: color-mix(in oklab, var(--critical) 55%, transparent); }
 /* 数据过期时卡片变灰，避免把旧数字当成当前状态 */
+html.has-banner .page { padding-top: calc(env(safe-area-inset-top) + 50px); }
+.page { transition: padding-top .3s ease; }
 html.stale .ov-provider, html.stale .us-card { filter: grayscale(.75); opacity: .72; transition: filter .6s, opacity .6s; }
+/* 单个来源读取失败 / 太久没更新：只把这张卡的额度数字变灰，并写明怎么修、数字停在什么时候 */
+.src-stale .ov-quota-row, .src-stale .ring, .src-stale .us-remain { filter: grayscale(.85); opacity: .55; transition: filter .6s, opacity .6s; }
+.src-health {
+  align-self: stretch; display: flex; flex-direction: column; gap: 1px; margin: 2px 0; padding: 5px 9px; border-radius: 8px;
+  font-size: .74em; line-height: 1.35; text-align: left;
+  background: color-mix(in oklab, var(--warning) 14%, transparent); border: 1px solid color-mix(in oklab, var(--warning) 45%, transparent);
+}
+.src-health .sh-msg { color: var(--warning-ink, var(--warning)); font-weight: 600; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.src-health .sh-when { color: var(--muted); }
+.empty-state .src-health { margin-top: 8px; }
 
 /* ---------- 会话详情弹窗 ---------- */
 .modal {
