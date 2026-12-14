@@ -78,6 +78,7 @@
         <div class="eyebrow">屏幕与提醒</div>
         <label class="row"><input type="checkbox" id="wake"> 保持屏幕常亮</label>
         <label class="row"><input type="checkbox" id="alertSound"> 需要确认时弹窗 + 提示音与震动 <button class="ghost" id="testAlert" type="button">测试提醒</button></label>
+        <label class="row"><input type="checkbox" id="quotaAlert"> 额度用到 80% 和 95% 时各弹窗响铃一次（夜间调暗时段不出声） <button class="ghost" id="testQuotaAlert" type="button">测试预警</button></label>
         <label class="row"><input type="checkbox" id="doneSound"> 长任务（≥15秒）完成时轻响一声提醒验收</label>
         <label class="row"><input type="checkbox" id="autoCycle"> 每 <input type="number" id="cycleSec" min="5" max="600" class="short"> 秒自动翻页</label>
         <label class="row"><input type="checkbox" id="dimNight"> 夜间（23:00–7:00）调暗</label>
@@ -132,6 +133,24 @@
   </div>
 </div>
 
+<div class="modal alert-modal quota-modal" id="quotaAlert" hidden>
+  <div class="card alert-card quota-card">
+    <div class="alert-top">
+      <div class="alert-av" id="quotaAvatar"></div>
+      <div class="alert-info">
+        <div class="eyebrow alert-tag" id="quotaTag">⚠ 额度接近上限</div>
+        <div class="alert-proj" id="quotaTitle"></div>
+        <div class="alert-sub" id="quotaSub"></div>
+      </div>
+    </div>
+    <div class="alert-msg" id="quotaMsg"></div>
+    <div class="alert-actions">
+      <button id="quotaOpen">查看统计</button>
+      <button class="ghost" id="quotaDismiss">我知道了</button>
+    </div>
+  </div>
+</div>
+
 <div class="login" id="login" hidden>
   <form class="card" id="loginForm">
     <div class="eyebrow">AI 看板</div>
@@ -142,6 +161,7 @@
   </form>
 </div>
 
+<script src="quota.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

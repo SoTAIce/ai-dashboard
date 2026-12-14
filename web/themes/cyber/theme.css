@@ -167,3 +167,8 @@
   [data-fx=cyber] *, [data-fx=cyber] body::after { animation: none !important; }
   .cy-rain { display: none; }
 }
+
+/* ---------- 额度预警：80% 用橙色、95% 才用红色，分得出轻重；用完预测用等宽字 ---------- */
+[data-fx=cyber] .quota-modal:not(.crit) .alert-card { border-color: var(--warning); }
+[data-fx=cyber] .quota-modal.crit .alert-card { animation: alert-pop .35s cubic-bezier(.2,1.3,.4,1), cy-alert 1.4s ease-in-out infinite; }
+[data-fx=cyber] .forecast { font-family: var(--mono); letter-spacing: .02em; }

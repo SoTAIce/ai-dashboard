@@ -366,6 +366,16 @@ html.stale .ov-provider, html.stale .us-card { filter: grayscale(.75); opacity: 
 }
 .alert-actions { display: flex; gap: 10px; justify-content: flex-end; }
 
+/* ---------- 额度预警弹窗：比「需要确认」低一层，两个同时出现时确认在上 ---------- */
+.quota-modal { z-index: 27; }
+.quota-modal.crit .alert-card { --warning: var(--critical); --warning-ink: var(--critical); }
+
+/* ---------- 用完预测 ---------- */
+.forecast { font-size: .82em; line-height: 1.35; margin: 2px 0 4px; }
+.forecast.out { color: var(--warning-ink, var(--warning)); font-weight: 600; }
+.forecast.safe, .forecast.idle { color: var(--muted); }
+.src-stale .forecast { display: none; }
+
 /* 竖屏备用：单列可滚动 */
 @media (orientation: portrait) {
   .rail { width: 100%; height: 44px; top: auto; bottom: env(safe-area-inset-bottom); flex-direction: row; }

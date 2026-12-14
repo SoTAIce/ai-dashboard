@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { updateHistory } from './quota-history.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 loadEnvFile(path.join(HERE, '.env'));
@@ -156,7 +157,10 @@ function applyLimits(b) {
   const rl = b.limits?.rate_limits;
   const hasRl = !!(rl && typeof rl === 'object' && Object.keys(rl).length);
   const hasItems = Array.isArray(b.items) && b.items.length > 0;
-  if (hasRl) next.rate_limits = { ...(prev.rate_limits || {}), ...rl };
+  if (hasRl) {
+    next.rate_limits = { ...(prev.rate_limits || {}), ...rl };
+    next.history = updateHistory(prev.history, rl, now); // 看板据此估算多久用完
+  }
   if (hasItems) { next.items = b.items.slice(0, 12); next.plan = str(b.plan, 60); } // Antigravity 各组模型的额度
   if (hasRl || hasItems) { next.receivedAt = now; delete next.error; }
   if (b.error && typeof b.error === 'object') {
@@ -290,7 +294,7 @@ const server = http.createServer(async (req, res) => {
       } else if (p === '/api/settings') {
         if (!body || typeof body !== 'object') return send(res, 400, { error: 'bad settings' });
         const allowed = ['theme', 'accent', 'scale', 'budgetClaude', 'budgetClaude7d', 'budgetGemini', 'budgetGemini7d',
-          'usageWin', 'alertSound', 'doneSound', 'wake', 'autoCycle', 'cycleSec', 'dimNight'];
+          'usageWin', 'alertSound', 'doneSound', 'quotaAlert', 'wake', 'autoCycle', 'cycleSec', 'dimNight'];
         const next = { ...(state.settings || {}) };
         for (const k of allowed) if (body[k] !== undefined) next[k] = body[k];
         next.updatedAt = Date.now();
