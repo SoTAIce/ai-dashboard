@@ -838,6 +838,7 @@ function onState(data) {
   state = data;
   lastMsg = Date.now();
   if (data.serverTime) serverOffset = data.serverTime - Date.now();
+  try { NATIVE?.markOnline?.(); } catch { } // 告诉 App 已连上，重置自动重试的退避
   applyServerSettings(state.settings);
   setConn('ok', '实时连接');
   render();

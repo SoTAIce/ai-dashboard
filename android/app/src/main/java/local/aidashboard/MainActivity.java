@@ -105,13 +105,30 @@ public class MainActivity extends Activity {
     // ---------- 页面切换 ----------
 
     private void showSetup(String error) {
+        showSetup(error, false);
+    }
+
+    /** retry=true 表示网络或服务器出错，设置页会倒计时自动重试；地址填错等情况不自动重试 */
+    private void showSetup(String error, boolean retry) {
+        // 夜间调暗可能把背光调到了 2%，设置页没有代码负责恢复，先交还系统亮度，免得白天也看不清
+        restoreBrightness();
         String url = SETUP_URL;
         if (error != null) {
-            failures++;
-            // n 告诉设置页这是第几次失败，用来决定自动重试的等待时间
-            url += "#err=" + Uri.encode(error) + "&n=" + failures;
+            url += "#err=" + Uri.encode(error);
+            if (retry) {
+                failures++;
+                // n 告诉设置页这是第几次失败，用来决定自动重试的等待时间
+                url += "&n=" + failures;
+            }
         }
         web.loadUrl(url);
+    }
+
+    private void restoreBrightness() {
+        WindowManager.LayoutParams lp = getWindow().getAttributes();
+        if (lp.screenBrightness == WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE) return;
+        lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;
+        getWindow().setAttributes(lp);
     }
 
     private boolean isOurPage(Uri uri) {
@@ -150,7 +167,7 @@ public class MainActivity extends Activity {
         @Override
         public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
             if (Build.VERSION.SDK_INT >= 23 && request.isForMainFrame() && !request.getUrl().toString().startsWith(SETUP_URL)) {
-                showSetup("连不上服务器：" + error.getDescription());
+                showSetup("连不上服务器：" + error.getDescription(), true);
             }
         }
 
@@ -159,21 +176,15 @@ public class MainActivity extends Activity {
         public void onReceivedError(WebView view, int errorCode, String description, String failingUrl) {
             // 安卓 6 以下走这里（只会报主页面的错误）
             if (Build.VERSION.SDK_INT < 23 && failingUrl != null && !failingUrl.startsWith(SETUP_URL)) {
-                showSetup("连不上服务器：" + description);
+                showSetup("连不上服务器：" + description, true);
             }
-        }
-
-        @Override
-        public void onPageFinished(WebView view, String url) {
-            // 看板成功打开，重置失败计数
-            if (url != null && !url.startsWith(SETUP_URL) && isOurPage(Uri.parse(url))) failures = 0;
         }
 
         @Override
         public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse response) {
             int code = response.getStatusCode();
             if (request.isForMainFrame() && code >= 500) {
-                showSetup("服务器返回 " + code + "，可能是服务没启动");
+                showSetup("服务器返回 " + code + "，可能是服务没启动", true);
             }
         }
     }
@@ -224,6 +235,13 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void setKeepScreenOn(final boolean on) {
             runOnUiThread(() -> MainActivity.this.setKeepScreenOn(on));
+        }
+
+        /** 看板真正收到服务器数据后调用，重置失败计数。
+         *  不能在 onPageFinished 里清零：加载失败时 WebView 也会对服务器地址回调它，退避就永远停在 10 秒。 */
+        @JavascriptInterface
+        public void markOnline() {
+            runOnUiThread(() -> failures = 0);
         }
 
         /** 夜间调暗：0~1 之间是固定亮度，负数表示交还系统亮度 */

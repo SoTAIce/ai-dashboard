@@ -61,7 +61,8 @@
 
   // 放在桌边没人点「重试」，所以连不上时自动重试：10 秒、20 秒、40 秒……最长每分钟一次。
   // 一碰输入框就停止倒计时，方便改地址。网络恢复时 App 也会自动重连。
-  if (err && saved && native) {
+  // 只有网络或服务器出错（带 n）才自动重试；地址填错时不倒计时，免得把刚填的内容跳走
+  if (err && saved && native && hash.get('n')) {
     const n = Math.max(1, Number(hash.get('n')) || 1);
     let left = Math.min(60, 10 * 2 ** (n - 1));
     const label = () => { $('retry').textContent = `重试（${left} 秒后自动）`; };
