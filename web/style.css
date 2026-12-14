@@ -93,15 +93,15 @@ input.wide { width: 15em; }
 .ov-sess { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: .92em; cursor: pointer; }
 .ov-sess .p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ov-sess .s { margin-left: auto; color: var(--muted); font-size: .82em; flex: none; }
-.ov-provider { display: flex; flex-direction: column; align-items: center; justify-content: space-between; text-align: center; cursor: pointer; }
+.ov-provider { display: flex; flex-direction: column; align-items: center; justify-content: space-between; gap: 6px; padding: 14px 14px 12px; text-align: center; cursor: pointer; }
 .ov-provider .head { align-self: stretch; display: flex; align-items: center; gap: 8px; }
 .ov-provider .head .sub { margin-left: auto; font-size: .78em; color: var(--muted); }
-.ov-provider .foot { align-self: stretch; display: flex; justify-content: space-around; gap: 8px; }
-.avatar-stage { position: relative; display: grid; place-items: center; flex: 1; min-height: 0; width: 100%; padding: 4px 0; }
+.ov-provider .foot { align-self: stretch; display: flex; justify-content: space-around; gap: 8px; padding-top: 2px; }
+.avatar-stage { position: relative; display: grid; place-items: center; flex: 1; min-height: 0; width: 100%; padding: 2px 0; }
 .avatar-frame {
-  position: relative; width: min(30vh, 146px); height: min(30vh, 146px); border-radius: 22px; overflow: hidden;
+  position: relative; width: min(25vh, 122px); height: min(25vh, 122px); border-radius: 20px; overflow: hidden;
   border: 2px solid color-mix(in oklab, var(--c, var(--accent)) 45%, transparent);
-  box-shadow: 0 10px 28px color-mix(in oklab, var(--c, var(--accent)) 20%, transparent);
+  box-shadow: 0 8px 24px color-mix(in oklab, var(--c, var(--accent)) 20%, transparent);
   transition: transform .3s ease, box-shadow .3s ease;
 }
 .avatar-frame img { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -119,10 +119,11 @@ input.wide { width: 15em; }
   box-shadow: 0 0 24px color-mix(in oklab, var(--warning) 55%, transparent);
 }
 @keyframes av-breathe { 50% { transform: translateY(-4px) scale(1.03); } }
-.ov-quota-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-bottom: 4px; }
+.ov-quota-row { display: flex; flex-direction: column; align-items: stretch; gap: 5px; width: 100%; max-width: 240px; }
 .q-chip {
-  font-size: .76em; padding: 2px 9px; border-radius: 99px; font-variant-numeric: tabular-nums;
-  background: color-mix(in oklab, var(--c, var(--accent)) 16%, transparent); color: var(--text);
+  font-size: .74em; padding: 3px 10px; border-radius: 99px; font-variant-numeric: tabular-nums;
+  background: color-mix(in oklab, var(--c, var(--accent)) 14%, transparent); color: var(--text);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .kv .v { font-size: 1.15em; font-variant-numeric: tabular-nums; }
 .kv .k { font-size: .72em; color: var(--muted); letter-spacing: .04em; }
@@ -150,7 +151,9 @@ input.wide { width: 15em; }
 .usage-grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--gap); min-height: 0; }
 .us-card { display: flex; flex-direction: column; gap: 10px; min-height: 0; overflow: hidden; padding: 14px 16px; }
 .us-hero { display: flex; align-items: center; gap: 14px; flex: none; }
-.us-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.us-hero .ring { flex: none; }
+.us-hero .ring .cap { display: none; }
+.us-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
 .us-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .us-av { width: 28px; height: 28px; border-radius: 8px; overflow: hidden; flex: none; border: 1.5px solid color-mix(in oklab, var(--c, var(--accent)) 45%, transparent); }
 .us-av img { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -288,6 +291,11 @@ input[type=checkbox] { width: 18px; height: 18px; }
   background: color-mix(in oklab, var(--accent) 16%, transparent); border-color: color-mix(in oklab, var(--accent) 30%, transparent);
 }
 .msg.assistant { align-self: stretch; }
+.msg.compact {
+  padding: 6px 11px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  font-size: .82em; color: var(--muted);
+}
+.msg.compact .msg-tools { margin: 0; }
 .msg-meta { display: flex; gap: 8px; align-items: center; font-size: .76em; color: var(--muted); margin-bottom: 6px; }
 .msg-text { white-space: pre-wrap; word-break: break-word; }
 .msg-tools { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }

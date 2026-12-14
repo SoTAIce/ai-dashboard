@@ -139,6 +139,7 @@
 [data-fx=cyber] .dots button { clip-path: none; }
 [data-fx=cyber] .dots button::after { border-radius: 0; }
 [data-fx=cyber] .dots button.on::after { box-shadow: 0 0 10px var(--accent); }
+[data-fx=cyber] .rail-btn { border: 1px solid color-mix(in oklab, var(--gemini) 45%, transparent); background: rgba(0,240,255,.12); }
 [data-fx=cyber] .conn i { border-radius: 0; transform: rotate(45deg); }
 [data-fx=cyber] input[type=number], [data-fx=cyber] input[type=password] { border-radius: 0; font-family: var(--mono); }
 

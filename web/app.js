@@ -247,8 +247,9 @@ const dayLabel = (t, short) => short ? mmdd(t) : new Date(t).toLocaleDateString(
 
 // ===== 额度 =====
 function makeRow(label, pct, resetText, estimated) {
-  const left = Math.max(0, Math.round(100 - pct));
-  return { label: estimated ? `${label}（估算）` : label, pct, left, right: `剩 ${left}%${resetText ? ' · ' + resetText : ''}` };
+  const used = Math.max(0, Math.min(100, Math.round(pct)));
+  const left = Math.max(0, 100 - used);
+  return { label: estimated ? `${label}（估算）` : label, pct: used, left, right: `剩 ${left}%${resetText ? ' · ' + resetText : ''}` };
 }
 function quota(source) {
   const u = state.usage?.[source];
@@ -555,6 +556,10 @@ async function loadDetail(key, keepScroll = false) {
     detailUpdated = data.session?.updatedAt || Date.now();
     const msgs = data.messages || [];
     body.innerHTML = msgs.length ? msgs.map(m => {
+      if (m.role !== 'user' && !m.thinking && !m.text && m.tools?.length) {
+        return `<div class="msg compact"><span>${hhmm(m.t)}</span>
+          <div class="msg-tools">${m.tools.map(t => `<span>⚙ ${esc(t)}</span>`).join('')}</div></div>`;
+      }
       const head = `<div class="msg-meta"><span>${m.role === 'user' ? '你' : esc(NAMES[s?.source] || 'AI')}</span>
         ${m.model ? `<span>${esc(m.model)}</span>` : ''}<span>${hhmm(m.t)}</span></div>`;
       const think = m.thinking ? `<details class="think"><summary>💭 思考过程（点击展开）</summary><pre>${esc(m.thinking)}</pre></details>` : '';
@@ -728,9 +733,12 @@ function buildSettings() {
 $('#logout')?.addEventListener('click', () => { localStorage.removeItem('aid_token'); location.reload(); });
 $('#fullscreen')?.addEventListener('click', goLandscape);
 if (NATIVE) {
-  $('#fullscreen').closest('label').hidden = true; // App 本身就是全屏横屏
-  $('#changeServer').hidden = false;
-  $('#changeServer').onclick = () => NATIVE.openSetup();
+  const fsBtn = $('#fullscreen');
+  if (fsBtn) fsBtn.closest('label').hidden = true; // App 本身就是全屏横屏
+  const csBtn = $('#changeServer');
+  if (csBtn) { csBtn.hidden = false; csBtn.onclick = () => NATIVE.openSetup(); }
+  const qsBtn = $('#quickServerBtn');
+  if (qsBtn) { qsBtn.hidden = false; qsBtn.onclick = () => NATIVE.openSetup(); }
 }
 
 // ===== 数据连接 =====

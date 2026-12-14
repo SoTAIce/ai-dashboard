@@ -204,7 +204,7 @@ export default {
     const off = (size - N * cell) / 2;
     return `<div class="ring fm-ring" style="width:${size}px;height:${size}px" role="img" aria-label="${esc(caption)} ${Math.round(pct)}%">
       <svg width="${size}" height="${size}" viewBox="${-off} ${-off} ${size} ${size}">${rects}${hi}</svg>
-      <div class="center"><div class="pct" style="font-size:${size * 0.25}px">${Math.round(pct)}<small>%</small></div>
+      <div class="center"><div class="pct" style="font-size:${Math.round(size * 0.22)}px">${Math.round(pct)}<small>%</small></div>
       <div class="cap">${esc(caption)}</div></div></div>`;
   },
 

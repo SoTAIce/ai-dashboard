@@ -54,6 +54,7 @@
 @media (orientation: portrait) { [data-fx=farm] .clock { font-size: 20vw; } }
 [data-fx=farm] .date,
 [data-fx=farm] .sessions-wrap > .eyebrow,
+[data-fx=farm] .usage-bar > .eyebrow,
 [data-fx=farm] .empty-state {
   color: var(--cream); font-weight: 700;
   text-shadow: 2px 2px 0 var(--wood-dark), -1px -1px 0 var(--wood-dark), 1px -1px 0 var(--wood-dark), -1px 1px 0 var(--wood-dark);
@@ -112,6 +113,7 @@
 [data-fx=farm] .dots button { border: 0; box-shadow: none; clip-path: none; }
 [data-fx=farm] .dots button::after { border-radius: 0; background: var(--cream); box-shadow: 2px 2px 0 var(--wood-dark); }
 [data-fx=farm] .dots button.on::after { background: var(--accent); }
+[data-fx=farm] .rail-btn { background: var(--card); border: 2px solid var(--wood); box-shadow: 2px 2px 0 var(--wood-dark); }
 [data-fx=farm] input[type=number], [data-fx=farm] input[type=password] { border-radius: 0; border: 2px solid var(--wood); background: var(--cream); }
 
 /* ---------- 会话状态 = 作物生长阶段 ---------- */
