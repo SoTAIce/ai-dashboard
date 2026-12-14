@@ -5,6 +5,7 @@
 //   node agent.mjs autostart            开机自动运行后台采集（Antigravity 额度、用量统计需要它）
 //   node agent.mjs doctor               一键诊断：配置、连接、hooks、额度
 //   node agent.mjs watch                前台运行后台采集（每分钟一次），用于调试
+//   node agent.mjs claude               查看 Claude 额度读取的过程和原始结果
 //   node agent.mjs antigravity          查看 Antigravity 额度读取的原始结果
 //   node agent.mjs hook|statusline|flush|usage   由 hooks / 其他命令调用，不需要手动运行
 import fs from 'node:fs';
@@ -12,6 +13,8 @@ import os from 'node:os';
 import path from 'node:path';
 import https from 'node:https';
 import http from 'node:http';
+import tls from 'node:tls';
+import crypto from 'node:crypto';
 import { spawn, execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
@@ -371,6 +374,202 @@ async function collectAntigravity() {
   } catch (err) { log(`Antigravity 额度读取失败：${err.message}`); return null; }
 }
 
+// ---------- Claude 额度（官方 OAuth 用量接口，后台每分钟读一次，不用等会话） ----------
+// 令牌先找 Claude Code 命令行登录的 ~/.claude/.credentials.json；没有的话（只用桌面版的电脑）
+// 再读 Claude 桌面版自己的加密令牌缓存：config.json 里的 oauth:tokenCacheV2 用 AES-256-GCM 加密，
+// 密钥在同目录 Local State 里、外面再包一层 Windows DPAPI。全程只读，令牌不落盘、不上传。
+const CLAUDE_USAGE_URL = 'https://api.anthropic.com/api/oauth/usage';
+const desktopKeys = new Map(); // Local State 路径 -> 解开的 AES 密钥（只放内存）
+
+function claudeCliToken() {
+  const file = path.join(CFG.claudeDir, '.credentials.json');
+  const oauth = parse(fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '{}')?.claudeAiOauth;
+  const token = String(oauth?.accessToken || '').trim();
+  return token ? { token, expiresAt: Number(oauth.expiresAt) || null, from: '命令行登录' } : null;
+}
+
+function claudeDesktopDirs() {
+  if (process.platform !== 'win32') return [];
+  const local = process.env.LOCALAPPDATA, roaming = process.env.APPDATA;
+  const sub = (root, prefix) => {
+    try {
+      return fs.readdirSync(root, { withFileTypes: true })
+        .filter(d => d.isDirectory() && d.name.startsWith(prefix))
+        .map(d => path.join(root, d.name))
+        .sort((a, b) => Number(!a.endsWith('pzs8sxrjxfjjc')) - Number(!b.endsWith('pzs8sxrjxfjjc')));
+    } catch { return []; }
+  };
+  return [
+    ...(local ? sub(path.join(local, 'Claude-Data'), 'claude_') : []),
+    ...(roaming ? [path.join(roaming, 'Claude')] : []),
+    ...(local ? sub(path.join(local, 'Packages'), 'Claude_').map(p => path.join(p, 'LocalCache', 'Roaming', 'Claude')) : []),
+  ];
+}
+
+// 用 PowerShell 调 DPAPI 解开密钥；数据走标准输入，不出现在命令行里
+function dpapiUnprotect(buf) {
+  return new Promise(resolve => {
+    const script = "Add-Type -AssemblyName System.Security; $b=[Convert]::FromBase64String([Console]::In.ReadToEnd().Trim()); " +
+      "[Console]::Out.Write([Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Unprotect($b,$null,'CurrentUser')))";
+    const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true });
+    let out = '';
+    child.stdout.on('data', d => { out += d; });
+    child.on('error', () => resolve(null));
+    child.on('close', code => resolve(code === 0 && out ? Buffer.from(out.trim(), 'base64') : null));
+    child.stdin.on('error', () => {});
+    child.stdin.end(buf.toString('base64'));
+  });
+}
+
+async function desktopKey(dir) {
+  const file = path.join(dir, 'Local State');
+  if (desktopKeys.has(file)) return desktopKeys.get(file);
+  const enc = parse(fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '{}')?.os_crypt?.encrypted_key;
+  const wrapped = enc ? Buffer.from(enc, 'base64') : null;
+  if (!wrapped || wrapped.subarray(0, 5).toString() !== 'DPAPI') return null;
+  const key = await dpapiUnprotect(wrapped.subarray(5));
+  if (key?.length !== 32) return null;
+  desktopKeys.set(file, key);
+  return key;
+}
+
+function decryptV10(value, key) {
+  try {
+    const blob = Buffer.from(value, 'base64');
+    if (blob.subarray(0, 3).toString() !== 'v10' || blob.length < 3 + 12 + 16) return null;
+    const nonce = blob.subarray(3, 15), tag = blob.subarray(blob.length - 16), body = blob.subarray(15, blob.length - 16);
+    const d = crypto.createDecipheriv('aes-256-gcm', key, nonce);
+    d.setAuthTag(tag);
+    return Buffer.concat([d.update(body), d.final()]).toString('utf8');
+  } catch { return null; }
+}
+
+// 缓存里可能有多个令牌：优先同时有 user:inference 和 user:profile 权限的，其次只有 inference 的，再按过期时间
+function pickDesktopToken(plain) {
+  let best = null;
+  for (const [k, v] of Object.entries(parse(plain) || {})) {
+    const token = String(v?.token || '').trim();
+    if (!token) continue;
+    const words = k.split(/\s+/), first = words[0] || '';
+    const colons = [...first.matchAll(/:/g)].map(m => m.index);
+    const scopes = [colons.length >= 2 ? first.slice(colons[colons.length - 2] + 1) : '', ...words.slice(1)];
+    const inf = scopes.includes('user:inference'), prof = scopes.includes('user:profile');
+    const rank = [inf && prof ? 1 : 0, inf ? 1 : 0, Number(v.expiresAt) || 0];
+    const better = !best || rank[0] - best.rank[0] || rank[1] - best.rank[1] || rank[2] - best.rank[2];
+    if (better === true || better > 0) best = { rank, token, expiresAt: Number(v.expiresAt) || null };
+  }
+  return best;
+}
+
+async function claudeDesktopTokens() {
+  const out = [];
+  for (const dir of claudeDesktopDirs()) {
+    const file = path.join(dir, 'config.json');
+    const conf = parse(fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '{}');
+    const caches = ['oauth:tokenCacheV2', 'oauth:tokenCache'].map(k => conf?.[k]).filter(v => typeof v === 'string' && v);
+    if (!caches.length) continue;
+    const key = await desktopKey(dir);
+    if (!key) continue;
+    for (const c of caches) {
+      const t = pickDesktopToken(decryptV10(c, key) || '');
+      if (t) { out.push({ token: t.token, expiresAt: t.expiresAt, from: `桌面版 ${path.basename(dir)}` }); break; }
+    }
+  }
+  return out;
+}
+
+function resolveClaudeProxy() {
+  if (CFG.claudeProxy) return CFG.claudeProxy;
+  if (process.env.HTTPS_PROXY || process.env.HTTP_PROXY) return process.env.HTTPS_PROXY || process.env.HTTP_PROXY;
+  try {
+    const cs = parse(fs.readFileSync(path.join(CFG.claudeDir, 'settings.json'), 'utf8'));
+    if (cs?.env?.HTTPS_PROXY || cs?.env?.HTTP_PROXY) return cs.env.HTTPS_PROXY || cs.env.HTTP_PROXY;
+  } catch { }
+  return 'http://127.0.0.1:7897';
+}
+
+// 强制经本机 HTTP 代理建立 CONNECT 隧道请求 Anthropic，代理未开/失败时直接中止，绝不降级直连
+function httpsGetViaProxy(urlStr, headers, proxyUrl, timeoutMs = 15000) {
+  return new Promise((resolve, reject) => {
+    if (!proxyUrl) return reject(new Error('未配置本地代理，已拒绝直连 Anthropic'));
+    const target = new URL(urlStr);
+    const proxy = new URL(proxyUrl);
+    const targetPort = Number(target.port) || 443;
+    const proxyPort = Number(proxy.port) || 80;
+    let done = false;
+    const finish = (err, val) => { if (done) return; done = true; clearTimeout(timer); err ? reject(err) : resolve(val); };
+    const connectReq = http.request({
+      host: proxy.hostname,
+      port: proxyPort,
+      method: 'CONNECT',
+      path: `${target.hostname}:${targetPort}`,
+      headers: { Host: `${target.hostname}:${targetPort}` },
+    });
+    const timer = setTimeout(() => { connectReq.destroy(); finish(new Error(`本地代理 ${proxy.hostname}:${proxyPort} 超时（已拒绝直连）`)); }, timeoutMs);
+    connectReq.on('connect', (res, socket) => {
+      if (res.statusCode !== 200) {
+        socket.destroy();
+        return finish(new Error(`本地代理拒绝隧道（HTTP ${res.statusCode}），已中止直连`));
+      }
+      const req = https.request({
+        hostname: target.hostname,
+        port: targetPort,
+        path: target.pathname + target.search,
+        method: 'GET',
+        headers,
+        agent: false,
+        createConnection: () => tls.connect({ socket, servername: target.hostname }),
+      }, resp => {
+        const chunks = [];
+        resp.on('data', c => chunks.push(c));
+        resp.on('end', () => finish(null, { status: resp.statusCode || 0, body: Buffer.concat(chunks).toString('utf8') }));
+        resp.on('error', err => finish(err));
+      });
+      req.on('error', err => finish(err));
+      req.end();
+    });
+    connectReq.on('error', err => finish(new Error(`本地代理 ${proxy.hostname}:${proxyPort} 未启动或不可达（已拒绝直连）：${err.message}`)));
+    connectReq.end();
+  });
+}
+
+async function fetchClaudeLimits(debug) {
+  const proxyUrl = resolveClaudeProxy();
+  const fresh = t => !t.expiresAt || t.expiresAt > Date.now() + 60_000;
+  const all = [claudeCliToken(), ...(await claudeDesktopTokens())].filter(Boolean);
+  const tokens = all.filter(fresh).filter((t, i, a) => a.findIndex(x => x.token === t.token) === i);
+  if (debug) console.log(`强制代理：${proxyUrl}\n找到 ${all.length} 个令牌，未过期 ${tokens.length} 个：${tokens.map(t => t.from).join('、') || '无'}`);
+  if (!tokens.length) throw new Error(all.length ? '令牌都已过期：打开一下 Claude 桌面版或 Claude Code 让它续期' : '没找到 Claude 登录令牌');
+  let last = '';
+  for (const t of tokens) {
+    const res = await httpsGetViaProxy(CLAUDE_USAGE_URL, {
+      Authorization: `Bearer ${t.token}`,
+      'anthropic-beta': 'oauth-2025-04-20',
+    }, proxyUrl, 15000);
+    if (res.status === 401 || res.status === 403) { last = `${t.from} 的令牌被拒绝（${res.status}）`; continue; }
+    if (res.status < 200 || res.status >= 300) throw new Error(`用量接口返回 ${res.status}`);
+    const json = parse(res.body);
+    if (debug) console.log('用量接口原始返回：\n' + JSON.stringify(json, null, 2));
+    // utilization 是已用百分比；换成和状态栏 rate_limits 一样的格式（resets_at 用 Unix 秒）
+    const conv = b => b && b.utilization != null
+      ? { used_percentage: Number(b.utilization_precise ?? b.utilization), resets_at: b.resets_at ? Math.round(Date.parse(b.resets_at) / 1000) || null : null } : null;
+    const rl = {};
+    if (conv(json.five_hour)) rl.five_hour = conv(json.five_hour);
+    if (conv(json.seven_day)) rl.seven_day = conv(json.seven_day);
+    if (!Object.keys(rl).length) throw new Error('用量接口没有返回 5h / 7d 额度');
+    return { rate_limits: rl, from: t.from };
+  }
+  throw new Error(last || '没有可用的令牌');
+}
+
+async function collectClaudeLimits() {
+  try {
+    const r = await fetchClaudeLimits(false);
+    await post('/api/limits', { source: 'claude', limits: { rate_limits: r.rate_limits } });
+    return r;
+  } catch (err) { log(`Claude 额度读取失败：${err.message}`); return null; }
+}
+
 // ---------- 用量统计 ----------
 function walk(dir, filter, out = [], depth = 0) {
   if (depth > 6) return out;
@@ -531,13 +730,22 @@ async function collectUsage() {
   return { claude, agy, results };
 }
 
-// 后台采集：补发积压事件 + 统计用量 + 读 Antigravity 额度。watch 模式每分钟一次
+// 后台采集：补发积压事件 + 统计用量 + 读 Antigravity 额度。watch 模式每分钟一次，Claude 接口降频为每 5 分钟一次
+const CLAUDE_LIMITS_INTERVAL_MS = 5 * 60 * 1000;
 async function runUsage(watch, quiet) {
+  let lastClaudeAt = 0, lastClaudeOk = false;
   const once = async () => {
     await flush().catch(() => {});
     const u = await collectUsage().catch(err => ({ results: [err.message] }));
+    let clLabel = lastClaudeOk ? '✓(缓存)' : '未读到';
+    if (!watch || Date.now() - lastClaudeAt >= CLAUDE_LIMITS_INTERVAL_MS) {
+      lastClaudeAt = Date.now();
+      const cl = await collectClaudeLimits();
+      lastClaudeOk = !!cl;
+      clLabel = cl ? '✓' : '未读到';
+    }
     const ag = await collectAntigravity();
-    const line = `用量 ${u.results.join('，')}；Antigravity 额度 ${ag ? `✓ ${ag.items.length} 项` : '未读到'}`;
+    const line = `用量 ${u.results.join('，')}；Claude 额度 ${clLabel}；Antigravity 额度 ${ag ? `✓ ${ag.items.length} 项` : '未读到'}`;
     if (watch) try { fs.writeFileSync(BEAT, line); } catch { }
     if (!quiet && (process.stdout.isTTY || watch)) console.log(`[${new Date().toLocaleTimeString()}] ${line}`);
   };
@@ -670,7 +878,13 @@ async function runDoctor() {
   isOurs(cs.statusLine) ? ok(`状态栏已接入（每 ${cs.statusLine.refreshInterval || '?'} 秒刷新）${CFG.chainStatusline ? '，并接上了你原来的状态栏' : ''}`)
     : bad('状态栏没有接入，拿不到官方 5h / 7d 额度：请运行 setup');
 
-  console.log('\n[4] Claude 额度（来自状态栏）');
+  console.log('\n[4] Claude 额度（官方用量接口，后台每分钟读一次）');
+  try {
+    const r = await fetchClaudeLimits(false);
+    for (const [k, v] of Object.entries(r.rate_limits)) ok(`${k}: 已用 ${v.used_percentage}%，${v.resets_at ? new Date(v.resets_at * 1000).toLocaleString() + ' 重置' : ''}（令牌来自${r.from}）`);
+  } catch (err) { bad(`${err.message}；运行 node agent.mjs claude 看详细过程`); }
+
+  console.log('\n[4b] Claude 额度（来自状态栏，备用）');
   if (!fs.existsSync(LAST_SL)) bad('状态栏还没运行过：重启 Claude Code 并发一条消息');
   else {
     const sl = parse(fs.readFileSync(LAST_SL, 'utf8'));
@@ -703,6 +917,10 @@ const commands = {
   flush,
   usage: () => runUsage(arg === '--watch'),
   watch: () => runUsage(true, arg === '--quiet'),
+  claude: async () => {
+    const r = await fetchClaudeLimits(true);
+    console.log('\n解析结果：', JSON.stringify(r.rate_limits, null, 2));
+  },
   antigravity: async () => {
     const r = await fetchAntigravity(true);
     console.log('\n解析结果：', r ? JSON.stringify({ ...r, rate_limits: toRateLimits(r.items) }, null, 2) : '没有读到额度');
@@ -713,7 +931,7 @@ const commands = {
   test: runDoctor,
 };
 if (!commands[cmd]) {
-  console.log(fs.readFileSync(SELF, 'utf8').split('\n').slice(1, 10).map(l => l.replace(/^\/\/ ?/, '')).join('\n'));
+  console.log(fs.readFileSync(SELF, 'utf8').split('\n').slice(1, 11).map(l => l.replace(/^\/\/ ?/, '')).join('\n'));
 } else {
   Promise.resolve(commands[cmd]()).catch(err => {
     log(`${cmd} 出错：${err.message}`);

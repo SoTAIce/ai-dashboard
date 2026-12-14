@@ -13,3 +13,7 @@ android/.gradle/
 android/build/
 android/app/build/
 android/local.properties
+# 本地私有启动脚本（含代理 IP 校验，不提交到 Git）
+start-watch.cmd
+start-watch.mjs
+*.tar.gz

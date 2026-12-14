@@ -15,7 +15,7 @@
 
 | 内容 | 来源 | 说明 |
 |---|---|---|
-| Claude 5 小时 / 7 天额度和重置倒计时 | Claude Code 状态栏数据里的 `rate_limits` | 官方数值。只有 Pro/Max 订阅才有，而且要等会话收到第一条回复之后 |
+| Claude 5 小时 / 7 天额度和重置倒计时 | 官方用量接口 `api.anthropic.com/api/oauth/usage`，后台每分钟读一次；Claude Code 状态栏的 `rate_limits` 作为补充 | 官方数值，不用开着会话也会更新。令牌取自 `~/.claude/.credentials.json`，没有的话（只用桌面版）读 Claude 桌面版的加密令牌缓存（Windows，DPAPI 解密，只读、不上传）。令牌过期时打开一下 Claude 桌面版或 Claude Code 即可续期。诊断：`node agent.mjs claude` |
 | Antigravity 5 小时 / 每周额度和重置倒计时 | 本机 Antigravity 语言服务 | **非官方接口**，Antigravity 更新后可能失效。需要 Antigravity 开着、后台采集在运行。有多组模型时显示用得最多的那组 |
 | Claude token 用量 | 本地会话记录 `~/.claude/projects/**/*.jsonl` | 只统计 Claude Code |
 | Antigravity token 用量 | `~/.gemini/antigravity/brain/*/.system_generated/logs/transcript.jsonl` | 只统计 Antigravity 桌面端 |

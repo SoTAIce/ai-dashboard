@@ -321,44 +321,40 @@ function renderUsageProvider(source) {
   const win = settings.usageWin === 'd7' ? 'd7' : 'h5';
   const row = win === 'd7' ? d7 : h5;
   el.style.setProperty('--c', color);
-  if (!u) {
+  if (!u && !row) {
     el.innerHTML = `<div class="empty-state"><div><div class="eyebrow">${NAMES[source]}</div>
       还没有收到用量数据</div></div>`;
     return;
   }
-  const w = u.windows;
-  const size = Math.round(Math.min(vh() * 0.28, 128));
-  let gauge;
-  if (row) {
-    gauge = `${ring(row.pct, color, size, win === 'd7' ? '7天已用' : '5h已用')}
-      <div class="us-num-wrap">
-        <div class="bignum" style="font-size:1.75em">剩 ${row.left}%</div>
-        <div class="muted small" style="margin-top:4px">${esc(row.right)} ${flagFor(row.pct)}</div>
-      </div>`;
-  } else {
-    const msgs = win === 'd7' ? w.d7.msgs : w.h5.msgs;
-    const toks = win === 'd7' ? w.d7.tokens : (source === 'claude' && u.block ? u.block.tokens : w.h5.tokens);
-    gauge = `<div class="us-num-wrap">
-      <div class="bignum" style="font-size:clamp(1.7rem, 6.5vh, 2.5rem)">${msgs} <small>轮</small></div>
-      <div class="muted small" style="margin-top:4px">${win === 'd7' ? '近 7 天' : '近 5 小时'} · ${fmt(toks)} tokens</div>
-    </div>`;
-  }
-  const chart = win === 'd7'
+  const w = u?.windows || { h5: { tokens: 0, msgs: 0 }, today: { tokens: 0, msgs: 0 }, d7: { tokens: 0, msgs: 0 } };
+  const size = Math.round(Math.min(vh() * 0.25, 96));
+  const rl = state.limits?.[source]?.rate_limits;
+  const resetText = win === 'd7'
+    ? (toMs(rl?.seven_day?.resets_at) ? mmdd(toMs(rl.seven_day.resets_at)) + ' 重置' : '')
+    : resetCountdown(toMs(rl?.five_hour?.resets_at) || (source === 'claude' ? u?.block?.end : null));
+  const gaugeHtml = row ? ring(row.pct, color, size, win === 'd7' ? '7天已用' : '5h已用') : '';
+  const remainHtml = row
+    ? `<div class="us-remain"><span class="bignum">剩 ${row.left}%</span>${resetText ? `<span class="muted small">${esc(resetText)}</span>` : ''}${flagFor(row.pct)}</div>`
+    : `<div class="us-remain"><span class="bignum">${win === 'd7' ? w.d7.msgs : w.h5.msgs} <small>轮</small></span><span class="muted small">${win === 'd7' ? '近 7 天' : '近 5 小时'}</span></div>`;
+  const chart = u ? (win === 'd7'
     ? chartSlot(`ch-${source}`, u.daily, color, dayLabel, 1)
-    : chartSlot(`ch-${source}`, u.hourly, color, hourLabel, 4);
+    : chartSlot(`ch-${source}`, u.hourly, color, hourLabel, 4)) : '<div class="muted small" style="margin:auto">暂无趋势图</div>';
   el.innerHTML = `
-    <div class="us-top">
-      <div class="us-av" style="--c:${color}"><img src="${avatarFor(source)}" alt="${NAMES[source]}"></div>
-      <div style="min-width:0;flex:1">
-        <div class="name">${NAMES[source]}</div>
-        <div class="muted small">${u.models?.[0] ? esc(u.models[0].model) : '暂无模型记录'}</div>
+    <div class="us-hero">
+      ${gaugeHtml}
+      <div class="us-info">
+        <div class="us-head">
+          <div class="us-av" style="--c:${color}"><img src="${avatarFor(source)}" alt="${NAMES[source]}"></div>
+          <span class="name">${NAMES[source]}</span>
+          ${u?.models?.[0] ? `<span class="us-model">${esc(u.models[0].model)}</span>` : ''}
+        </div>
+        ${remainHtml}
+        <div class="us-inline">
+          <span>今日 <b>${w.today.msgs} 轮</b></span>
+          <span>5h <b>${fmt(w.h5.tokens)}</b></span>
+          <span>7d <b>${fmt(w.d7.tokens)}</b></span>
+        </div>
       </div>
-    </div>
-    <div class="us-main">${gauge}</div>
-    <div class="us-sub-stats">
-      <div class="kv"><div class="v">${w.today.msgs} 轮</div><div class="k">今日对话</div></div>
-      <div class="kv"><div class="v">${fmt(w.h5.tokens)}</div><div class="k">近 5 小时</div></div>
-      <div class="kv"><div class="v">${fmt(w.d7.tokens)}</div><div class="k">近 7 天</div></div>
     </div>
     <div class="us-chart-wrap">${chart}</div>`;
 }
@@ -678,6 +674,25 @@ async function goLandscape() {
     await screen.orientation?.lock?.('landscape');
   } catch { /* 部分浏览器只在全屏或安装为应用后允许锁定方向 */ }
 }
+
+// ===== 手机端快捷换肤弹窗 =====
+function buildQuickThemes() {
+  const el = $('#quickThemes');
+  if (!el) return;
+  el.innerHTML = Object.entries(THEMES).map(([k, t]) =>
+    `<button class="theme-btn ${k === settings.theme ? 'on' : ''} ${t.fx ? 'fx-' + t.fx : ''}" data-k="${k}" style="background-color:${t.bg};color:${t.text}">${t.name}${t.fx ? ' <span class="fx-tag">特效</span>' : ''}
+      <div class="chips"><i style="background:${t.card};border:1px solid ${t.border}"></i><i style="background:${t.accent}"></i><i style="background:${(t.series || SERIES[t.mode]).gemini}"></i></div></button>`).join('');
+}
+$('#skinBtn')?.addEventListener('click', () => { buildQuickThemes(); $('#themeModal').hidden = false; });
+$('#themeModalClose')?.addEventListener('click', () => { $('#themeModal').hidden = true; });
+$('#themeModal')?.addEventListener('click', e => {
+  if (e.target === $('#themeModal')) { $('#themeModal').hidden = true; return; }
+  const b = e.target.closest('.theme-btn'); if (!b) return;
+  settings.theme = b.dataset.k; settings.accent = '';
+  saveSettings(isAdmin);
+  applyTheme(); buildQuickThemes(); buildSettings(); render();
+  $('#themeModal').hidden = true;
+});
 
 // ===== 设置页（仅电脑端 #admin） =====
 function buildSettings() {

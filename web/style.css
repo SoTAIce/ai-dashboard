@@ -53,6 +53,10 @@ input.wide { width: 15em; }
   transition: all .3s cubic-bezier(.2,.8,.2,1);
 }
 .dots button.on::after { height: 22px; background: var(--accent); }
+.rail-btn {
+  width: 32px; height: 32px; padding: 0; border-radius: 10px; font-size: 15px; line-height: 1;
+  background: color-mix(in oklab, var(--text) 10%, transparent); display: grid; place-items: center;
+}
 .conn { position: absolute; bottom: calc(env(safe-area-inset-bottom) + 18px); }
 .conn i { display: block; width: 7px; height: 7px; border-radius: 50%; background: var(--warning); }
 .conn.ok i { background: var(--good); box-shadow: 0 0 0 4px color-mix(in oklab, var(--good) 20%, transparent); }
@@ -95,7 +99,7 @@ input.wide { width: 15em; }
 .ov-provider .foot { align-self: stretch; display: flex; justify-content: space-around; gap: 8px; }
 .avatar-stage { position: relative; display: grid; place-items: center; flex: 1; min-height: 0; width: 100%; padding: 4px 0; }
 .avatar-frame {
-  position: relative; width: min(36vh, 168px); height: min(36vh, 168px); border-radius: 24px; overflow: hidden;
+  position: relative; width: min(30vh, 146px); height: min(30vh, 146px); border-radius: 22px; overflow: hidden;
   border: 2px solid color-mix(in oklab, var(--c, var(--accent)) 45%, transparent);
   box-shadow: 0 10px 28px color-mix(in oklab, var(--c, var(--accent)) 20%, transparent);
   transition: transform .3s ease, box-shadow .3s ease;
@@ -144,15 +148,22 @@ input.wide { width: 15em; }
 .usage-page { grid-template-rows: auto 1fr; }
 .usage-bar { display: flex; align-items: center; gap: 12px; }
 .usage-grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--gap); min-height: 0; }
-.us-card { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
-.us-top { display: flex; align-items: center; gap: 12px; }
-.us-av { width: 46px; height: 46px; border-radius: 12px; overflow: hidden; flex: none; border: 2px solid color-mix(in oklab, var(--c, var(--accent)) 45%, transparent); }
+.us-card { display: flex; flex-direction: column; gap: 10px; min-height: 0; overflow: hidden; padding: 14px 16px; }
+.us-hero { display: flex; align-items: center; gap: 14px; flex: none; }
+.us-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.us-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.us-av { width: 28px; height: 28px; border-radius: 8px; overflow: hidden; flex: none; border: 1.5px solid color-mix(in oklab, var(--c, var(--accent)) 45%, transparent); }
 .us-av img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.us-main { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex: none; }
-.us-num-wrap { min-width: 0; }
-.us-sub-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; text-align: center; padding: 8px 0; border-top: 1px solid color-mix(in oklab, var(--text) 7%, transparent); border-bottom: 1px solid color-mix(in oklab, var(--text) 7%, transparent); }
-.us-sub-stats .kv .v { font-size: 1.05em; }
-.us-chart-wrap { flex: 1; min-height: 70px; display: flex; flex-direction: column; }
+.us-model { font-size: .75em; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.us-remain { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.us-remain .bignum { font-size: clamp(1.35rem, 5.2vh, 1.9rem); font-weight: 500; }
+.us-inline { display: flex; gap: 10px; flex-wrap: wrap; font-size: .78em; color: var(--muted); font-variant-numeric: tabular-nums; }
+.us-inline b { color: var(--text); font-weight: 500; }
+.us-chart-wrap {
+  flex: 1; min-height: 0; display: flex; flex-direction: column; padding-top: 6px;
+  border-top: 1px solid color-mix(in oklab, var(--text) 7%, transparent);
+}
+.skin-card { width: min(520px, 100%); display: flex; flex-direction: column; gap: 12px; background: var(--card); }
 
 /* ---------- 单个平台页（保留样式兼容） ---------- */
 .provider { grid-template-columns: minmax(230px, 30%) 1fr; grid-template-rows: auto 1fr; }

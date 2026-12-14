@@ -14,6 +14,7 @@
 
 <nav class="rail">
   <div class="dots" id="dots"></div>
+  <button class="rail-btn" id="skinBtn" title="切换皮肤" aria-label="切换皮肤">🎨</button>
   <span class="conn" id="conn" title="连接状态"><i></i></span>
 </nav>
 
@@ -87,6 +88,16 @@
 </main>
 
 <div class="dimmer" id="dimmer"></div>
+
+<div class="modal" id="themeModal" hidden>
+  <div class="card skin-card">
+    <div class="modal-head">
+      <div class="modal-title"><span>选择皮肤</span></div>
+      <button class="ghost" id="themeModalClose">关闭</button>
+    </div>
+    <div class="themes" id="quickThemes"></div>
+  </div>
+</div>
 
 <div class="modal" id="detail" hidden>
   <div class="card modal-card">
