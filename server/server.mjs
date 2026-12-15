@@ -18,10 +18,14 @@ const DATA_FILE = process.env.DATA_FILE || path.join(HERE, 'state.json');
 const WEB_DIR = path.resolve(process.env.WEB_DIR || path.join(HERE, '..', 'web'));
 const MAX_BODY = 512 * 1024;
 const FEED_MAX = 60;
-const RUNNING_TIMEOUT_MS = 5 * 60 * 1000;   // 5 分钟没动静，运行中自动转空闲
-const ATTENTION_TIMEOUT_MS = 15 * 60 * 1000; // 15 分钟未处理，转空闲
-const DONE_LINGER_MS = 60 * 1000;            // 本轮完成后展示 60 秒轻提醒，再退回空闲
-const DROP_AFTER_MS = 2 * 60 * 60 * 1000;    // 2 小时后移除旧记录
+const RUNNING_TIMEOUT_MS = 5 * 60 * 1000;      // 5 分钟没动静，运行中自动转空闲
+// 正在执行某个命令时（最后一个事件是 PreToolUse），要等命令跑完才有下一个事件。
+// 跑训练、编译、测试经常超过 5 分钟，不能因此判成空闲；放宽到 3 小时。
+const TOOL_RUNNING_TIMEOUT_MS = 3 * 60 * 60 * 1000;
+const ATTENTION_TIMEOUT_MS = 15 * 60 * 1000;    // 15 分钟未处理，转空闲
+// 待验收：本轮完成后一直保留，直到你在这个会话发出下一条指令；最长 12 小时
+const REVIEW_MAX_MS = 12 * 60 * 60 * 1000;
+const DROP_AFTER_MS = 2 * 60 * 60 * 1000;       // 2 小时没动静的旧记录移除（待验收的除外）
 
 if (!INGEST_TOKEN || !VIEW_TOKEN) {
   console.error('缺少 INGEST_TOKEN 或 VIEW_TOKEN，请先在 server/.env 里设置（见 .env.example）。');
@@ -91,10 +95,18 @@ function applyEvent(e) {
     s.lastEvent = event;
     s.updatedAt = now;
     const wasRunning = s.status === 'running';
+    const wasAttention = s.status === 'attention';
     let status = STATUS_BY_EVENT[event];
     // 本轮结束 60 秒后的「等待输入」提醒不是需要确认的事，不能弹窗响铃
     if (event === 'Notification' && e.notification_type === 'idle_prompt') status = undefined;
+    // AskUserQuestion：Claude 在等你选一个选项，这也是「需要你处理」
+    const asking = (event === 'PreToolUse' || event === 'BeforeTool') && e.tool === 'AskUserQuestion';
+    if (asking) status = 'attention';
     if (status) s.status = status;
+    // 记下这次「需要处理」从什么时候开始：权限请求和随后的系统通知是同一次，手机只响一次
+    if (s.status === 'attention' && !wasAttention) s.attentionSince = now;
+    if (s.status !== 'attention') s.attentionSince = undefined;
+    if (event === 'PreToolUse' || event === 'BeforeTool') s.toolStartedAt = now;
     if (e.prompt) s.prompt = str(e.prompt, 100);
     if (event === 'PreToolUse' || event === 'BeforeTool') {
       s.tool = str(e.tool, 80);
@@ -120,10 +132,14 @@ function applyEvent(e) {
       if (e.reply) s.reply = str(e.reply, 140);
     }
     if (event === 'Interrupt' || event === 'StopFailure') { s.tool = undefined; s.action = undefined; }
-    if (event === 'Notification' && status) s.note = str(e.message, 160);
-    else if (event === 'PermissionRequest') s.note = `等待你批准 ${str(e.tool, 60) || '工具调用'}`;
+    // 确认提示写清要批准什么：用采集器算好的具体动作（运行 xxx、修改 xxx），而不只是工具名。
+    // 紧随其后的系统通知是通用文案，已经有更具体的说明时不覆盖。
+    if (asking) s.note = str(e.action, 300) || 'Claude 在等你回答一个问题';
+    else if (event === 'Notification' && status) { if (!(wasAttention && s.noteSpecific)) s.note = str(e.message, 160); }
+    else if (event === 'PermissionRequest') s.note = `等待你批准：${str(e.action, 200) || str(e.tool, 60) || '工具调用'}`;
     else if (event === 'StopFailure') s.note = str(e.message, 160) || '本轮出错中断';
     else if (s.status !== 'attention') s.note = undefined;
+    s.noteSpecific = s.status === 'attention' && (asking || event === 'PermissionRequest' || (wasAttention && s.noteSpecific)) ? true : undefined;
   }
   if (!stale && Array.isArray(e.messages) && e.messages.length) {
     const cleaned = e.messages.slice(-24).map(m => ({
@@ -190,9 +206,10 @@ function prune() {
   let changed = false;
   for (const [k, s] of Object.entries(state.sessions)) {
     const age = now - s.updatedAt;
-    if (s.id === 'connection-test' || age > DROP_AFTER_MS) { delete state.sessions[k]; transcripts.delete(k); changed = true; }
-    else if (s.status === 'done' && (now - (s.doneAt || s.updatedAt)) > DONE_LINGER_MS) { s.status = 'idle'; changed = true; }
-    else if (s.status === 'running' && age > RUNNING_TIMEOUT_MS) { s.status = 'idle'; changed = true; }
+    const reviewing = s.status === 'done' && now - (s.doneAt || s.updatedAt) <= REVIEW_MAX_MS;
+    if (s.id === 'connection-test' || (age > DROP_AFTER_MS && !reviewing)) { delete state.sessions[k]; transcripts.delete(k); changed = true; }
+    else if (s.status === 'done' && !reviewing) { s.status = 'idle'; changed = true; }
+    else if (s.status === 'running' && age > (s.lastEvent === 'PreToolUse' || s.lastEvent === 'BeforeTool' ? TOOL_RUNNING_TIMEOUT_MS : RUNNING_TIMEOUT_MS)) { s.status = 'idle'; changed = true; }
     else if (s.status === 'attention' && age > ATTENTION_TIMEOUT_MS) { s.status = 'idle'; changed = true; }
   }
   return changed;
@@ -200,7 +217,9 @@ function prune() {
 
 function publicState() {
   prune();
-  return { ...state, serverTime: Date.now() };
+  // feed（最近动态）手机端没有用到，不再随每次推送整份发出去
+  const { feed, ...rest } = state;
+  return { ...rest, serverTime: Date.now() };
 }
 
 // ---------- SSE ----------

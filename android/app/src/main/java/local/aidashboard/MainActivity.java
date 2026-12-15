@@ -66,20 +66,7 @@ public class MainActivity extends Activity {
             getWindow().setAttributes(lp);
         }
 
-        web = new WebView(this);
-        web.setBackgroundColor(Color.parseColor("#0f1115"));
-        setContentView(web);
-
-        WebSettings s = web.getSettings();
-        s.setJavaScriptEnabled(true);
-        s.setDomStorageEnabled(true);
-        s.setDatabaseEnabled(true);
-        s.setTextZoom(100); // 不跟随系统字体缩放，字号在看板设置里调
-        s.setMediaPlaybackRequiresUserGesture(false);
-        s.setUserAgentString(s.getUserAgentString() + " AidApp/1");
-
-        web.addJavascriptInterface(new Bridge(), "AidNative");
-        web.setWebViewClient(new Client());
+        createWebView();
 
         setKeepScreenOn(true);
         hideSystemUi();
@@ -167,6 +154,39 @@ public class MainActivity extends Activity {
         } finally {
             c.disconnect();
         }
+    }
+
+    /** 创建 WebView。渲染进程崩溃后也用它重建 */
+    @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
+    private void createWebView() {
+        web = new WebView(this);
+        web.setBackgroundColor(Color.parseColor("#0f1115"));
+        setContentView(web);
+
+        WebSettings s = web.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setDatabaseEnabled(true);
+        s.setTextZoom(100); // 不跟随系统字体缩放，字号在看板设置里调
+        s.setMediaPlaybackRequiresUserGesture(false);
+        s.setUserAgentString(s.getUserAgentString() + " AidApp/1");
+
+        web.addJavascriptInterface(new Bridge(), "AidNative");
+        web.setWebViewClient(new Client());
+    }
+
+    /**
+     * 7×24 小时运行时，系统可能因为内存紧张杀掉网页的渲染进程。不处理的话整个 App 会被一起杀掉，
+     * 副屏就黑了、要有人去重新打开。这里丢掉坏掉的 WebView，重建一个并重新打开看板。
+     */
+    private void recoverFromRendererCrash() {
+        WebView dead = web;
+        try { ((android.view.ViewGroup) dead.getParent()).removeView(dead); } catch (Exception ignored) { }
+        try { dead.destroy(); } catch (Exception ignored) { }
+        createWebView();
+        String server = prefs.getString(KEY_SERVER, null);
+        if (server == null) showSetup(null);
+        else web.loadUrl(server);
     }
 
     /** 网络恢复时，如果正停在「连不上服务器」的设置页，自动重新打开看板 */
@@ -264,6 +284,14 @@ public class MainActivity extends Activity {
             if (Build.VERSION.SDK_INT < 23 && failingUrl != null && !failingUrl.startsWith(SETUP_URL)) {
                 showSetup("连不上服务器：" + description, true);
             }
+        }
+
+        @Override
+        @android.annotation.TargetApi(26) // 安卓 8 起才有这个回调；更早的系统不会调用它
+        public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
+            // 返回 true 表示我们自己处理，App 不会被杀；放到下一轮再重建，避免在回调里直接替换视图
+            if (view == web) main.post(MainActivity.this::recoverFromRendererCrash);
+            return true;
         }
 
         @Override

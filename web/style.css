@@ -216,7 +216,8 @@ input.wide { width: 15em; }
 /* ---------- 进度（专注当前任务，无刷屏流水账） ---------- */
 .progress { grid-template-columns: 1fr; }
 .sessions-wrap { display: flex; flex-direction: column; min-height: 0; }
-.sessions { flex: 1; overflow-y: auto; display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); align-content: start; scrollbar-width: none; }
+.sessions { flex: 1; overflow-y: auto; display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); align-content: start; scrollbar-width: none;
+  grid-auto-rows: max-content; /* 卡片有 overflow:hidden，不写这句网格会把它们压扁塞进一屏，内容被截掉；现在放不下就滚动 */ }
 .session { padding: 16px 18px; position: relative; overflow: hidden; cursor: pointer; display: flex; flex-direction: column; gap: 8px; }
 .session::before { content: ""; position: absolute; left: 0; top: 14px; bottom: 14px; width: 4px; border-radius: 0 3px 3px 0; background: var(--c, var(--muted)); }
 .session .top { display: flex; align-items: center; gap: 10px; }
@@ -440,3 +441,7 @@ html.stale .ov-provider, html.stale .us-card { filter: grayscale(.75); opacity: 
 .pair-card .seg { margin-left: 0; }
 .pair-qr { width: min(220px, 70vw); padding: 0; border-radius: 10px; overflow: hidden; }
 .pair-qr svg { display: block; width: 100%; height: auto; }
+
+/* 待验收：「已看过」按钮 */
+.session .review-ok { margin-top: 6px; padding: .3em .9em; font-size: .8em; align-self: flex-start; }
+.ov-more { padding: 2px 4px; }
