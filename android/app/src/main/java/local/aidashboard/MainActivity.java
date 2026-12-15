@@ -23,6 +23,12 @@ import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
+import org.json.JSONObject;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -78,11 +84,89 @@ public class MainActivity extends Activity {
         setKeepScreenOn(true);
         hideSystemUi();
 
-        String server = prefs.getString(KEY_SERVER, null);
-        if (server == null) showSetup(null);
-        else web.loadUrl(server);
+        if (!handlePairing(getIntent())) {
+            String server = prefs.getString(KEY_SERVER, null);
+            if (server == null) showSetup(null);
+            else web.loadUrl(server);
+        }
 
         watchNetwork();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handlePairing(intent); // App 已经开着时扫码，也走配对流程
+    }
+
+    /**
+     * 扫码配对：aidashboard://connect?server=…&token=…
+     * 不直接保存，而是打开设置页预先填好，由你确认、测试通过后才保存。
+     * 这样别的网页或应用即使发来这种链接，也没法悄悄把看板换成别的服务器。
+     */
+    private boolean handlePairing(Intent intent) {
+        if (intent == null || !Intent.ACTION_VIEW.equals(intent.getAction())) return false;
+        Uri u = intent.getData();
+        if (u == null || !"aidashboard".equals(u.getScheme()) || !"connect".equals(u.getHost())) return false;
+        String server = u.getQueryParameter("server");
+        String token = u.getQueryParameter("token");
+        web.loadUrl(SETUP_URL + "#pair=1&server=" + Uri.encode(server == null ? "" : server)
+                + "&token=" + Uri.encode(token == null ? "" : token));
+        return true;
+    }
+
+    /** 测试服务器：先看 api/health 是不是看板服务器，再用口令访问 api/state。在后台线程里跑，结果回调给设置页 */
+    private JSONObject testServer(String server, String token) {
+        JSONObject r = new JSONObject();
+        try {
+            String base = server.endsWith("/") ? server : server + "/";
+            Object[] health = httpGet(base + "api/health");
+            int code = (Integer) health[0];
+            if (code != 200) return r.put("ok", false).put("kind", "http").put("code", code);
+            if (!String.valueOf(health[1]).replace(" ", "").contains("\"ok\":true")) return r.put("ok", false).put("kind", "not_dashboard");
+            if (token != null && !token.isEmpty()) {
+                Object[] st = httpGet(base + "api/state?token=" + URLEncoder.encode(token, "UTF-8"));
+                int c = (Integer) st[0];
+                if (c == 401) return r.put("ok", false).put("kind", "token");
+                if (c != 200) return r.put("ok", false).put("kind", "http").put("code", c);
+            }
+            return r.put("ok", true);
+        } catch (javax.net.ssl.SSLException e) {
+            return safePut(r, "tls", e);
+        } catch (Exception e) {
+            return safePut(r, "unreachable", e);
+        }
+    }
+
+    private JSONObject safePut(JSONObject r, String kind, Exception e) {
+        try {
+            String msg = e.getMessage();
+            r.put("ok", false).put("kind", kind).put("detail", msg != null ? msg : e.getClass().getSimpleName());
+        } catch (Exception ignored) { }
+        return r;
+    }
+
+    /** 返回 [状态码, 响应前 2KB 文本] */
+    private Object[] httpGet(String url) throws Exception {
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        c.setConnectTimeout(8000);
+        c.setReadTimeout(8000);
+        c.setInstanceFollowRedirects(true);
+        try {
+            int code = c.getResponseCode();
+            InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
+            byte[] buf = new byte[2048];
+            int n = 0;
+            if (in != null) {
+                int k;
+                while (n < buf.length && (k = in.read(buf, n, buf.length - n)) > 0) n += k;
+                in.close();
+            }
+            return new Object[]{code, new String(buf, 0, n, StandardCharsets.UTF_8)};
+        } finally {
+            c.disconnect();
+        }
     }
 
     /** 网络恢复时，如果正停在「连不上服务器」的设置页，自动重新打开看板 */
@@ -215,6 +299,15 @@ public class MainActivity extends Activity {
                 if (token != null && !token.isEmpty()) url += "#token=" + Uri.encode(token);
                 web.loadUrl(url);
             });
+        }
+
+        /** 测试能不能连上服务器、口令对不对；结果通过 window.onTestResult(结果) 回调 */
+        @JavascriptInterface
+        public void test(final String server, final String token) {
+            new Thread(() -> {
+                final String json = testServer(server, token).toString();
+                runOnUiThread(() -> web.evaluateJavascript("window.onTestResult && window.onTestResult(" + json + ")", null));
+            }).start();
         }
 
         /** 重新打开已保存的服务器 */

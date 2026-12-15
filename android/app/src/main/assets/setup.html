@@ -23,16 +23,23 @@
   .row { display: flex; gap: 10px; }
   button { font: inherit; flex: 1; background: var(--accent); color: #fff; border: 0; border-radius: 12px; padding: .65em 1em; }
   button.ghost { background: rgba(238,240,243,.08); color: var(--text); }
+  .pair { font-size: .88em; background: rgba(231,102,36,.12); border: 1px solid rgba(231,102,36,.4); border-radius: 10px; padding: .6em .8em; }
+  .pair b { word-break: break-all; }
+  .status { font-size: .88em; color: var(--muted); }
+  button:disabled { opacity: .6; }
+  .tip { font-size: .8em; color: var(--muted); }
   .err { color: var(--bad); font-size: .88em; background: rgba(220,60,61,.1); border-radius: 10px; padding: .6em .8em; }
   .ver { text-align: right; font-size: .75em; color: var(--muted); }
   [hidden] { display: none !important; }
 </style>
 </head>
 <body>
-<form id="f" autocomplete="off">
+<!-- novalidate：浏览器自带校验会拦下不带 https:// 的地址，而我们会自动补全，所以交给自己的检查 -->
+<form id="f" autocomplete="off" novalidate>
   <div class="eyebrow">AI 看板</div>
   <h1>连接你的看板服务器</h1>
-  <p>填部署看板的地址，例如 https://dash.example.com。查看口令（VIEW_TOKEN）可以现在填，也可以进去后再填。</p>
+  <p>最方便的方式：在电脑上打开看板设置页，用手机相机扫「手机配对」里的二维码。也可以在下面手动填写。</p>
+  <div class="pair" id="pair" hidden></div>
   <div class="err" id="err" hidden></div>
   <label>服务器地址
     <input id="server" type="url" inputmode="url" placeholder="https://dash.example.com" required>
@@ -40,10 +47,13 @@
   <label>查看口令（可选）
     <input id="token" type="password" placeholder="VIEW_TOKEN">
   </label>
+  <div class="status" id="status" hidden></div>
   <div class="row">
     <button type="button" class="ghost" id="retry" hidden>重试</button>
-    <button type="submit">连接</button>
+    <button type="button" class="ghost" id="force" hidden>仍然保存</button>
+    <button type="submit" id="go">连接</button>
   </div>
+  <div class="tip">二维码和口令只在这台手机上保存。</div>
   <div class="ver" id="ver"></div>
 </form>
 <script>
@@ -87,13 +97,65 @@
     return u.toString();
   }
 
+  // 扫码配对：预先填好，等你确认
+  if (hash.get('pair')) {
+    $('server').value = hash.get('server') || '';
+    $('token').value = hash.get('token') || '';
+    let host = '';
+    try { host = new URL(hash.get('server')).host; } catch { }
+    $('pair').innerHTML = '';
+    $('pair').append('扫码配对：要连接到 ', Object.assign(document.createElement('b'), { textContent: host || '（地址无效）' }), ' 吗？确认无误后点「连接」。');
+    $('pair').hidden = false;
+    $('go').textContent = '确认连接';
+    history.replaceState(null, '', location.pathname); // 口令不留在地址里
+  }
+
+  // 粘贴口令时常带进来「VIEW_TOKEN=」前缀和空格换行，顺手去掉
+  const cleanToken = t => t.trim().replace(/^VIEW_TOKEN\s*=\s*/i, '').replace(/^["']|["']$/g, '').trim();
+
+  function showError(msg, canForce) {
+    $('err').textContent = msg; $('err').hidden = false;
+    $('force').hidden = !canForce;
+    $('status').hidden = true;
+    $('go').disabled = false;
+  }
+
+  let pending = null;
+  window.onTestResult = r => {
+    if (!pending) return;
+    const { url, token } = pending; pending = null;
+    let host = url; try { host = new URL(url).host; } catch { }
+    if (r.ok) { $('status').textContent = '连接成功，正在打开看板…'; native.connect(url, token); return; }
+    const msg = {
+      unreachable: `打不开 ${host}：请检查地址，或者服务器是不是没在运行。（${r.detail || ''}）`,
+      tls: `${host} 的 HTTPS 证书有问题，连不上。（${r.detail || ''}）`,
+      not_dashboard: `${host} 能打开，但不是 AI 看板服务器。请检查地址，特别是路径部分。`,
+      token: '服务器能连上，但查看口令不对：请填服务器 .env 里的 VIEW_TOKEN。',
+      http: `服务器返回 ${r.code}${r.code >= 500 ? '，服务可能没有启动' : ''}。`,
+    }[r.kind] || '连接失败。';
+    // 地址打不开或服务器临时出错时，允许先保存（比如服务器正在重启）
+    showError(msg, r.kind === 'unreachable' || (r.kind === 'http' && r.code >= 500));
+  };
+
+  function readForm() {
+    let url;
+    if (!$('server').value.trim()) { showError('请填写服务器地址', false); return null; }
+    try { url = normalize($('server').value); }
+    catch { showError('地址格式不对，例如 https://dash.example.com', false); return null; }
+    return { url, token: cleanToken($('token').value) };
+  }
+
   $('f').onsubmit = e => {
     e.preventDefault();
-    let url;
-    try { url = normalize($('server').value); }
-    catch { $('err').textContent = '地址格式不对'; $('err').hidden = false; return; }
-    if (native) native.connect(url, $('token').value.trim());
+    const v = readForm(); if (!v || !native) return;
+    $('err').hidden = true; $('force').hidden = true;
+    $('status').textContent = '正在测试连接…'; $('status').hidden = false;
+    $('go').disabled = true;
+    pending = v;
+    if (native.test) native.test(v.url, v.token);
+    else native.connect(v.url, v.token); // 旧版 App 没有测试接口
   };
+  $('force').onclick = () => { const v = readForm(); if (v && native) native.connect(v.url, v.token); };
 </script>
 </body>
 </html>
