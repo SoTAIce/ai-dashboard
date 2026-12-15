@@ -248,7 +248,13 @@ function describeTool(name, args) {
   const host = u => { try { return new URL(u).host; } catch { return ''; } };
   if (n === 'task' || n === 'agent') return `派出子任务${a.description ? ' · ' + short(a.description) : ''}`;
   if (n === 'todowrite') return '更新待办清单';
-  if (n === 'askuserquestion') return '向你提问';
+  if (n === 'askuserquestion') {
+    // 把问题和选项带上，手机上看一眼就知道 Claude 在问什么
+    const q = Array.isArray(a.questions) ? a.questions[0] : a;
+    const text = String(q?.question || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+    const opts = Array.isArray(q?.options) ? q.options.map(o => String(o?.label ?? o).trim()).filter(Boolean).slice(0, 4) : [];
+    return text ? `向你提问：${text}${opts.length ? '（' + opts.join(' / ') + '）' : ''}` : '向你提问';
+  }
   if (n === 'websearch') return a.query ? `上网搜索 ${short(a.query)}` : '上网搜索';
   if (n === 'webfetch') return host(a.url) ? `打开网页 ${host(a.url)}` : '打开网页';
   if (n === 'skill') return a.skill ? `使用技能 ${short(a.skill)}` : '使用技能';

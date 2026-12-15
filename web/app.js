@@ -431,7 +431,7 @@ $('#ovGemini')?.addEventListener('click', () => goTo(2));
 const STATUS = {
   attention: { icon: '⚠', label: '需要你处理', order: 0, c: 'var(--warning)' },
   running: { icon: '<i class="spin"></i>', label: '运行中', order: 1, c: 'var(--gemini)' },
-  done: { icon: '✓', label: '已完成', order: 2, c: 'var(--good)' },
+  done: { icon: '✓', label: '待验收', order: 2, c: 'var(--good)' },
   waiting: { icon: '○', label: '待输入', order: 3, c: 'var(--muted)' },
   idle: { icon: '…', label: '空闲', order: 4, c: 'var(--muted)' },
   ended: { icon: '■', label: '已结束', order: 5, c: 'var(--muted)' },
@@ -452,13 +452,24 @@ function sortedSessions() {
 function activeSessions() {
   return sortedSessions().filter(s => ['attention', 'running'].includes(s.status));
 }
-function visibleSessions() {
-  const now = Date.now();
-  return sortedSessions().filter(s =>
-    s.status === 'attention' || s.status === 'running' ||
-    (s.status === 'done' && (now - (s.doneAt || s.updatedAt)) <= 60_000)
-  );
+// 服务器时钟下的「现在」：会话里的时间戳都是服务器时间，手机时钟不准时也不受影响
+const serverNow = () => Date.now() + serverOffset;
+
+// 待验收：本轮完成后一直显示，直到你在电脑上给这个会话发出下一条指令（服务器最多保留 12 小时），
+// 或者在手机上点「已看过」。已看过的记录在本机，按完成时间区分，下一轮完成会重新出现。
+const reviewed = new Map(Object.entries(JSON.parse(localStorage.getItem('aid_reviewed') || '{}')));
+function markReviewed(key, doneAt) {
+  reviewed.set(key, doneAt);
+  const cut = serverNow() - 24 * 3600e3; // 只留一天内的记录
+  for (const [k, t] of reviewed) if (t < cut) reviewed.delete(k);
+  localStorage.setItem('aid_reviewed', JSON.stringify(Object.fromEntries(reviewed)));
 }
+const isPendingReview = s => s.status === 'done' && reviewed.get(s.key) !== (s.doneAt || s.updatedAt);
+function visibleSessions() {
+  return sortedSessions().filter(s => s.status === 'attention' || s.status === 'running' || isPendingReview(s));
+}
+// 正在执行某个命令（最后一个事件是开始调用工具），命令跑完之前不会有新事件
+const isToolRunning = s => s.status === 'running' && (s.lastEvent === 'PreToolUse' || s.lastEvent === 'BeforeTool');
 
 const chimedDone = new Map();
 function playDoneTone() {
@@ -477,18 +488,36 @@ function playDoneTone() {
   } catch {}
 }
 
-function renderSessions() {
-  const list = visibleSessions();
-  const now = Date.now();
+// 待验收的声音：完成那一刻轻响一声（本轮 ≥15 秒才响）；10 分钟后还没看，再轻响一次提醒。
+// 都不震动（手机平放在桌上震起来很吵，震动只留给「需要你确认」），夜间调暗时段不出声。
+const remindedReview = new Set();
+function reviewSounds(list) {
+  const now = serverNow();
+  let play = false; // 同时有几个会话该响时只响一声，不叠在一起
   for (const s of list) {
-    if (s.status === 'done' && (s.turnDurationMs || 0) >= 15_000 && chimedDone.get(s.key) !== (s.doneAt || s.updatedAt)) {
-      chimedDone.set(s.key, s.doneAt || s.updatedAt);
-      playDoneTone();
+    if (!isPendingReview(s)) continue;
+    const doneAt = s.doneAt || s.updatedAt, id = s.key + '@' + doneAt, age = now - doneAt;
+    if (chimedDone.get(s.key) !== doneAt) {
+      chimedDone.set(s.key, doneAt);
+      // 刚打开页面时，早就完成的不补响
+      if (age < 90_000 && (s.turnDurationMs || 0) >= 15_000) play = true;
+    }
+    if (age >= 10 * 60_000 && age < 30 * 60_000 && !remindedReview.has(id)) {
+      remindedReview.add(id);
+      play = true;
     }
   }
+  if (play && !isNightTime()) playDoneTone();
+}
+
+function renderSessions() {
+  const list = visibleSessions();
+  const now = serverNow();
+  reviewSounds(list);
   $('#sessions').innerHTML = list.length ? list.map(s => {
     const st = STATUS[s.status] || STATUS.running;
-    const stalled = s.status === 'running' && (now - s.updatedAt) > 120_000;
+    // 命令执行期间没有新事件是正常的，不算卡住
+    const stalled = s.status === 'running' && !isToolRunning(s) && (now - s.updatedAt) > 120_000;
     const timerHtml = s.status === 'running' && s.turnStartedAt
       ? `<span class="timer" data-since="${s.turnStartedAt}">${durClock(now - s.turnStartedAt)}</span>`
       : (s.status === 'done' && s.turnDurationMs ? `<span class="timer">用时 ${durClock(s.turnDurationMs)}</span>` : '');
@@ -496,9 +525,14 @@ function renderSessions() {
     if (s.status === 'attention') {
       bodyBox = `<div class="note">⚠ ${esc(s.note || '正在等待你的确认或输入')}</div>`;
     } else if (s.status === 'done') {
-      bodyBox = `<div class="action done-box">✓ 本轮已完成${s.reply ? ' · ' + esc(s.reply) : '，可以回电脑验收了'}</div>`;
+      const doneAgo = now - (s.doneAt || s.updatedAt) > 90_000 ? `（${ago(s.doneAt || s.updatedAt)}完成）` : '';
+      bodyBox = `<div class="action done-box">✓ 本轮已完成${doneAgo}${s.reply ? ' · ' + esc(s.reply) : '，可以回电脑验收了'}</div>
+        <button class="ghost review-ok" data-review="${esc(s.key)}" data-done="${s.doneAt || s.updatedAt}">已看过</button>`;
     } else if (stalled) {
       bodyBox = `<div class="action stalled">⏳ 已超过 2 分钟无新动作，可能卡住或等你操作</div>`;
+    } else if (isToolRunning(s) && s.toolStartedAt && now - s.toolStartedAt > 60_000) {
+      // 长命令：显示已经跑了多久，而不是「可能卡住」
+      bodyBox = `<div class="action">▶ ${esc(s.action || s.tool || '执行命令')} · 已运行 <span class="timer" data-since="${s.toolStartedAt}">${durClock(now - s.toolStartedAt)}</span></div>`;
     } else {
       bodyBox = `<div class="action">${s.action ? '⚙ ' + esc(s.action) : (s.tool ? '⚙ ' + esc(s.tool) : '💭 思考方案中…')}</div>`;
     }
@@ -519,15 +553,17 @@ function renderSessions() {
     </div>`;
   }).join('') : '<div class="blank">当前空闲<br><span class="small">Claude Code 或 Antigravity 开始工作后会实时出现在这里</span></div>';
 
-  $('#ovSessions').innerHTML = list.slice(0, 2).map(s => {
+  const ovMax = 2;
+  $('#ovSessions').innerHTML = (list.slice(0, ovMax).map(s => {
     const st = STATUS[s.status];
     const right = s.status === 'running' && s.turnStartedAt
       ? `<span class="s timer" data-since="${s.turnStartedAt}">${durClock(now - s.turnStartedAt)}</span>`
-      : `<span class="s">${s.status === 'done' ? '刚完成' : ago(s.updatedAt)}</span>`;
+      : `<span class="s">${s.status === 'done' ? ago(s.doneAt || s.updatedAt) : ago(s.updatedAt)}</span>`;
     const sub = s.status === 'done' ? (s.project || s.id) : (s.action || s.prompt || s.project || s.id);
     return `<div class="ov-sess" data-key="${esc(s.key)}"><span class="pill ${s.status}" style="margin:0">${st.icon} ${st.label}</span>
       <span class="p">${esc(sub)}</span>${right}</div>`;
-  }).join('') || '<div class="muted small">当前空闲</div>';
+  }).join('') + (list.length > ovMax ? `<div class="ov-more muted small">还有 ${list.length - ovMax} 个会话，左滑到「任务」页查看</div>` : ''))
+    || '<div class="muted small">当前空闲</div>';
   if (detailKey) maybeRefreshDetail();
   checkAttentionAlert();
 }
@@ -563,7 +599,7 @@ function showAlert(s, isPreview = false) {
   $('#alertOverlay').hidden = false;
 }
 function hideAlert(remember = false) {
-  if (remember && alertSession && !alertPreview) dismissedAlerts.set(alertSession.key, alertSession.updatedAt);
+  if (remember && alertSession && !alertPreview) dismissedAlerts.set(alertSession.key, alertSession.attentionSince || alertSession.updatedAt);
   alertSession = null; alertPreview = false;
   $('#alertOverlay').hidden = true;
   showNextQuotaAlert();
@@ -572,10 +608,11 @@ function checkAttentionAlert() {
   if (alertPreview) return;
   const s = activeSessions().find(x => x.status === 'attention');
   if (!s) { if (alertSession) hideAlert(false); return; }
-  if (dismissedAlerts.get(s.key) === s.updatedAt) return;
+  const since = s.attentionSince || s.updatedAt; // 同一次「需要处理」期间的多个事件只提醒一次
+  if (dismissedAlerts.get(s.key) === since) return;
   showAlert(s, false);
-  if (chimedAlerts.get(s.key) !== s.updatedAt) {
-    chimedAlerts.set(s.key, s.updatedAt);
+  if (chimedAlerts.get(s.key) !== since) {
+    chimedAlerts.set(s.key, since);
     wakeForAlert();
     playAlertTone();
   }
@@ -788,6 +825,8 @@ function maybeRefreshDetail() {
   if (s && s.updatedAt !== detailUpdated) loadDetail(detailKey, true);
 }
 document.addEventListener('click', e => {
+  const ok = e.target.closest('.review-ok');
+  if (ok) { markReviewed(ok.dataset.review, Number(ok.dataset.done)); render(); return; }
   const card = e.target.closest('.session[data-key], .ov-sess[data-key]');
   if (card) { openDetail(card.dataset.key); return; }
   if (e.target === $('#detail') || e.target.closest('#detailClose')) closeDetail();
@@ -818,7 +857,7 @@ function tick() {
   $('#date').textContent = now.toLocaleDateString(undefined, { month: 'long', day: 'numeric', weekday: 'long' });
   updateNight(now);
   updateStatusBar();
-  const ts = now.getTime();
+  const ts = serverNow(); // data-since 是服务器时间，用服务器时钟算，手机时钟不准也不影响
   document.querySelectorAll('.timer[data-since]').forEach(el => {
     el.textContent = durClock(ts - Number(el.dataset.since));
   });
