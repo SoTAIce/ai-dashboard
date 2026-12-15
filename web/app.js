@@ -864,9 +864,15 @@ function updateStatusBar() {
   const now = Date.now();
   let text = '', kind = '';
   const silent = lastReport() ? now + serverOffset - lastReport() : 0;
-  if (token && silentFor() > 50_000) {
+  const batt = batteryProblem();
+  if (Date.now() < battTipUntil && $('#batt')?.title) {
+    kind = batt?.kind || '';
+    text = '手机：' + $('#batt').title;
+  } else if (token && silentFor() > 50_000) {
     kind = 'bad';
     text = lastMsg ? `与服务器断开，正在重连…（数据停在 ${ago(lastMsg)}）` : '连不上服务器，正在重试…';
+  } else if (batt?.kind === 'bad') {
+    ({ kind, text } = batt); // 过热比数据过期更要紧
   } else if (silent > STALE_MS) {
     kind = 'warn';
     text = `电脑已 ${dur(silent)}没有上报，下面的数据可能已过期`;
@@ -879,6 +885,7 @@ function updateStatusBar() {
       text = probs[0].text + (probs.length > 1 ? `（另有 ${probs.length - 1} 项）` : '');
     }
   }
+  if (!text && batt) ({ kind, text } = batt); // 偏热、电量低等，排在其它提示之后
   document.documentElement.classList.toggle('stale', silent > STALE_MS);
   if (bar.dataset.text !== text) {
     bar.dataset.text = text;
@@ -888,6 +895,50 @@ function updateStatusBar() {
     document.documentElement.classList.toggle('has-banner', !!text); // 页面整体下移，横幅不压住卡片标题
   }
 }
+
+// ===== 手机电量与温度 =====
+// 副屏长期插着电，发热和电池老化是最常见的问题。App 里由原生代码读电量、温度和电池健康；
+// 浏览器里只能读到电量和是否在充电。
+let phone = null; // { level, charging, plugged, tempC, health }
+const HEALTH_TEXT = { overheat: '过热', dead: '已损坏', over_voltage: '电压过高', cold: '温度过低', failure: '故障' };
+async function readBattery() {
+  try {
+    if (NATIVE?.getBattery) phone = JSON.parse(NATIVE.getBattery());
+    else if (navigator.getBattery) {
+      const b = await navigator.getBattery();
+      phone = { level: Math.round(b.level * 100), charging: b.charging };
+    }
+  } catch { phone = null; }
+  renderBattery();
+  updateStatusBar();
+}
+function batteryProblem() {
+  if (!phone || phone.level == null || phone.level < 0) return null;
+  const t = phone.tempC;
+  if ((t != null && t >= 45) || phone.health === 'overheat')
+    return { kind: 'bad', text: `手机温度 ${t != null ? Math.round(t) + '°C' : '过高'}，已经过热：建议拔掉电源、取下保护壳，放到通风的地方` };
+  if (t != null && t >= 40) return { kind: 'warn', text: `手机温度 ${Math.round(t)}°C，偏高：可以调低亮度，或者换个通风的位置` };
+  if (HEALTH_TEXT[phone.health]) return { kind: 'warn', text: `手机电池状态异常（${HEALTH_TEXT[phone.health]}），建议检查电池` };
+  if (!phone.charging && phone.level <= 20) return { kind: 'warn', text: `手机没在充电，电量只剩 ${phone.level}%` };
+  return null;
+}
+function renderBattery() {
+  const el = $('#batt');
+  if (!el) return;
+  if (!phone || phone.level == null || phone.level < 0) { el.hidden = true; return; }
+  const p = batteryProblem();
+  el.hidden = false;
+  el.className = 'batt' + (p ? ' ' + p.kind : '');
+  el.innerHTML = `<span class="batt-icon"><i style="height:${Math.max(6, phone.level)}%"></i></span>${phone.charging ? '⚡' : ''}${phone.level}%`;
+  const plug = { ac: '充电器', usb: 'USB', wireless: '无线充电' }[phone.plugged];
+  el.title = [`电量 ${phone.level}%`, phone.charging ? `充电中${plug ? '（' + plug + '）' : ''}` : '未充电',
+    phone.tempC != null ? `温度 ${phone.tempC.toFixed(1)}°C` : '', HEALTH_TEXT[phone.health] ? `电池${HEALTH_TEXT[phone.health]}` : '']
+    .filter(Boolean).join(' · ');
+}
+// 点一下电量，用横幅位置短暂显示详情（手机上没有鼠标悬停）
+let battTipUntil = 0;
+$('#batt')?.addEventListener('click', () => { battTipUntil = Date.now() + 4000; updateStatusBar(); setTimeout(updateStatusBar, 4100); });
+setInterval(readBattery, 60_000);
 
 // ===== 防烧屏：每 3 分钟把整个画面挪几个像素，肉眼几乎看不出来 =====
 const SHIFTS = [[0, 0], [3, 0], [3, 3], [0, 3], [-3, 3], [-3, 0], [-3, -3], [0, -3], [3, -3]];
@@ -1097,6 +1148,7 @@ setInterval(() => { if (state.serverTime) render(); }, 30000); // 刷新「x 分
 render();
 connect();
 updateWake();
+readBattery();
 // 已安装为应用时，第一次点屏幕自动锁定横屏
 document.addEventListener('pointerdown', () => {
   if (matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches) screen.orientation?.lock?.('landscape').catch(() => {});

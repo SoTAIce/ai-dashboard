@@ -58,6 +58,17 @@ input.wide { width: 15em; }
   background: color-mix(in oklab, var(--text) 10%, transparent); display: grid; place-items: center;
 }
 .conn { position: absolute; bottom: calc(env(safe-area-inset-bottom) + 18px); }
+/* 手机电量：侧栏底部、连接圆点上方。写成 .rail .batt 是为了压过特效主题里对 button 的颜色设置 */
+.rail .batt {
+  position: absolute; bottom: calc(env(safe-area-inset-bottom) + 36px); display: flex; flex-direction: column; align-items: center; gap: 2px;
+  padding: 5px 4px 4px; border-radius: 8px; border: 0; color: var(--text); font-size: .62em; font-variant-numeric: tabular-nums; cursor: pointer; line-height: 1.1;
+  background: color-mix(in oklab, var(--card) 82%, transparent); /* 特效主题的背景图很花，垫一层底色才看得清 */
+}
+.batt-icon { position: relative; width: 10px; height: 16px; border: 1.5px solid currentColor; border-radius: 2px; display: flex; align-items: flex-end; padding: 1px; }
+.batt-icon::before { content: ""; position: absolute; top: -3.5px; left: 2px; width: 3px; height: 2px; background: currentColor; border-radius: 1px 1px 0 0; }
+.batt-icon i { display: block; width: 100%; background: currentColor; border-radius: 1px; }
+.rail .batt.warn { color: var(--warning-ink, var(--warning)); }
+.rail .batt.bad { color: var(--critical); }
 .conn i { display: block; width: 7px; height: 7px; border-radius: 50%; background: var(--warning); }
 .conn.ok i { background: var(--good); box-shadow: 0 0 0 4px color-mix(in oklab, var(--good) 20%, transparent); }
 .conn.bad i { background: var(--critical); }
@@ -401,6 +412,7 @@ html.stale .ov-provider, html.stale .us-card { filter: grayscale(.75); opacity: 
   .dots { flex-direction: row; }
   .dots button.on::after { width: 22px; height: 6px; }
   .conn { bottom: auto; right: 20px; }
+  .rail .batt { bottom: auto; right: 40px; flex-direction: row; gap: 4px; }
   .page { overflow-y: auto; grid-template-columns: 1fr !important; grid-template-rows: none !important; align-content: start;
     padding: calc(env(safe-area-inset-top) + 16px) 16px 60px; }
   .provider .quota { grid-row: auto; }
