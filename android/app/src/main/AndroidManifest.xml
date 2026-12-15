@@ -25,6 +25,14 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- 扫码配对：电脑端设置页的二维码是 aidashboard://connect?server=…&token=…，
+                 用系统相机扫描会直接打开这里，确认后保存，不用手打地址和口令 -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="aidashboard" android:host="connect" />
+            </intent-filter>
         </activity>
 
         <!-- 桌面模式（默认关闭）：在看板里点「桌面模式」后才启用，然后可在系统设置里把看板设为默认桌面，

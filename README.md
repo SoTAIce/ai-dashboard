@@ -154,7 +154,9 @@ APK 由 GitHub Actions 编译，不需要在电脑上装 Android Studio：
    - `KEYSTORE_PASSWORD`：本机 `.signing/KEYSTORE_PASSWORD.txt` 的内容
 3. **Actions → 构建安卓 APK → Run workflow**。之后 `android/` 有改动推到 main 也会自动编译。
 4. 手机浏览器打开仓库的 **Releases → 安卓 App（最新版）**，下载 `ai-dashboard.apk` 安装（需要允许「安装未知来源应用」）。私有仓库要先在手机浏览器登录 GitHub。
-5. 第一次打开填服务器地址和查看口令。之后要换地址：点左边的 🎨 →「更换服务器」。
+5. 第一次打开时连接服务器。**推荐扫码配对**：在电脑上打开 `https://你的域名/#admin`，设置页里找到「手机配对」→「显示配对二维码」，用手机系统相机扫描，点弹出的链接就会打开 App 并填好地址和口令，确认后点「确认连接」。也可以手动填写。点「连接」后会先测试，失败时会说明是地址打不开、口令不对，还是不是看板服务器。之后要换地址：点左边的 🎨 →「更换服务器」。
+
+   > 二维码里只有只读的查看口令（`VIEW_TOKEN`），不含电脑推送用的 `INGEST_TOKEN`；显示 2 分钟后自动收起。不装 App 的话，选「手机浏览器」那个二维码，扫了直接在浏览器里打开看板。
 
 **长期挂着用的几个功能：**
 
@@ -187,6 +189,7 @@ server/server.mjs     中转服务（接收、保存、实时推送，同时提�
 server/.env.example   配置模板
 collector/agent.mjs   电脑端采集器（hooks、状态栏、本地队列、用量与额度采集、开机自启、诊断）
 web/                  手机看板（PWA）
+web/vendor/qrcode.js  二维码生成（qrcode-generator 2.0.4，Kazuhiko Arase，MIT 许可），用于手机配对
 android/              安卓 App 外壳（WebView，全屏横屏 + 常亮）
 .github/workflows/    GitHub Actions：编译 APK 并发布到 Releases
 ```

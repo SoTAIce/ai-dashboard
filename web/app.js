@@ -1031,6 +1031,60 @@ $('#themeModal')?.addEventListener('click', e => {
   $('#themeModal').hidden = true;
 });
 
+// ===== 手机配对二维码（仅电脑端 #admin） =====
+// 安卓 App：aidashboard://connect?server=…&token=…，系统相机扫码直接打开 App，确认后保存。
+// 手机浏览器：普通网址，带 #token=，扫码直接打开看板。二维码里只放只读的查看口令，不放 INGEST_TOKEN。
+let pairKind = 'app', pairTimer = null;
+function loadQrLib() {
+  if (window.qrcode) return Promise.resolve();
+  return new Promise((ok, fail) => {
+    const sc = Object.assign(document.createElement('script'), { src: 'vendor/qrcode.js', onload: ok, onerror: fail });
+    document.head.appendChild(sc);
+  });
+}
+function qrSvg(text) {
+  const qr = window.qrcode(0, 'M'); // 0 = 按内容长度自动选版本
+  qr.addData(text, 'Byte');
+  qr.make();
+  const n = qr.getModuleCount(), q = 4; // 四周留 4 格空白，扫码更稳
+  let d = '';
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (qr.isDark(r, c)) d += `M${c + q},${r + q}h1v1h-1z`;
+  return `<svg viewBox="0 0 ${n + 2 * q} ${n + 2 * q}" shape-rendering="crispEdges" role="img" aria-label="配对二维码">
+    <rect width="100%" height="100%" fill="#fff"/><path d="${d}" fill="#000"/></svg>`;
+}
+async function showPairQr() {
+  const box = $('#pairQr'), hint = $('#pairHint');
+  if (!token) { hint.textContent = '请先用查看口令（VIEW_TOKEN）登录这个页面，二维码才能带上口令。'; hint.hidden = false; return; }
+  const server = location.origin + location.pathname.replace(/[^/]*$/, '');
+  const text = pairKind === 'app'
+    ? `aidashboard://connect?server=${encodeURIComponent(server)}&token=${encodeURIComponent(token)}`
+    : `${server}#token=${encodeURIComponent(token)}`;
+  try { await loadQrLib(); } catch { hint.textContent = '二维码组件加载失败，请刷新页面重试。'; hint.hidden = false; return; }
+  box.innerHTML = qrSvg(text);
+  box.hidden = false;
+  hint.textContent = pairKind === 'app'
+    ? '用手机系统相机扫描，点弹出的链接会打开「AI 看板」App，确认地址后点「确认连接」。需要先装好 App。'
+    : '用手机相机扫描，在浏览器里打开就是看板。之后可以「添加到主屏幕」。';
+  hint.hidden = false;
+  $('#pairShow').textContent = '隐藏二维码';
+  // 二维码里有口令，2 分钟后自动收起，免得一直摆在屏幕上
+  clearTimeout(pairTimer);
+  pairTimer = setTimeout(hidePairQr, 120_000);
+}
+function hidePairQr() {
+  clearTimeout(pairTimer);
+  $('#pairQr').hidden = true; $('#pairQr').innerHTML = '';
+  $('#pairHint').hidden = true;
+  $('#pairShow').textContent = '显示配对二维码';
+}
+$('#pairShow')?.addEventListener('click', () => ($('#pairQr').hidden ? showPairQr() : hidePairQr()));
+$('#pairKind')?.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  pairKind = b.dataset.k;
+  $('#pairKind').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+  if (!$('#pairQr').hidden) showPairQr();
+});
+
 // ===== 设置页（仅电脑端 #admin） =====
 function buildSettings() {
   if (!isAdmin || !$('#themes')) return;
