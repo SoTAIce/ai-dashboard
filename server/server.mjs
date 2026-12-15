@@ -127,12 +127,12 @@ function applyEvent(e) {
   }
   if (!stale && Array.isArray(e.messages) && e.messages.length) {
     const cleaned = e.messages.slice(-24).map(m => ({
-      role: m?.role === 'user' ? 'user' : 'assistant',
+      role: m?.role === 'user' ? 'user' : m?.role === 'event' ? 'event' : 'assistant', // event：中断等提示，不是谁说的话
       t: Number(m?.t) || now,
       model: str(m?.model, 80),
       thinking: str(m?.thinking, 2000),
       text: str(m?.text, 2000),
-      tools: Array.isArray(m?.tools) ? m.tools.slice(0, 8).map(t => str(t, 60)).filter(Boolean) : undefined,
+      tools: Array.isArray(m?.tools) ? m.tools.slice(0, 8).map(t => str(t, 80)).filter(Boolean) : undefined,
     }));
     transcripts.set(key, cleaned);
     s.msgCount = cleaned.length;
