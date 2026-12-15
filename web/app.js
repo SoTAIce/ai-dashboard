@@ -680,6 +680,79 @@ $('#testQuotaAlert')?.addEventListener('click', () => {
 });
 
 // ===== 会话详情弹窗 =====
+// 兜底清理：电脑端采集器已经会去掉这些自动插入的内容，这里再过滤一遍，旧数据也能正常显示
+function cleanText(text) {
+  return String(text || '')
+    .replace(/<(system-reminder|local-command-stdout|local-command-stderr|local-command-caveat|command-stdout|command-stderr|command-message|task-notification|user-prompt-submit-hook)\b[^>]*>[\s\S]*?<\/\1>/g, '')
+    .replace(/<command-name>\s*\/?([\s\S]*?)\s*<\/command-name>\s*(?:<command-args>\s*([\s\S]*?)\s*<\/command-args>)?/g, (_, c, a) => `/${c}${a ? ' ' + a : ''}`)
+    .replace(/<\/?(pasted_content|bash-input|command-args)\b[^>]*>/g, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+// 简单 Markdown：代码块、`代码`、**加粗**、标题、列表。先转义再替换，不会注入 HTML
+function md(text) {
+  const blocks = [];
+  let h = esc(text).replace(/```[\w-]*\n?([\s\S]*?)```/g, (_, code) => `\u0000${blocks.push(code.replace(/\n$/, '')) - 1}\u0000`);
+  h = h
+    .replace(/`([^`\n]+)`/g, '<code>$1</code>')
+    .replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>')
+    .replace(/^#{1,6}\s+(.+)$/gm, '<b class="md-h">$1</b>')
+    .replace(/^(\s*)[-*]\s+/gm, '$1• ');
+  return h.replace(/\u0000(\d+)\u0000/g, (_, i) => `<pre class="md-code">${blocks[i]}</pre>`);
+}
+const TOOL_ICON = [[/^修改|^编辑/, '✏️'], [/^阅读|^读取/, '📄'], [/^运行|^执行/, '▶'], [/^搜索|^检索/, '🔍'], [/^上网|^打开网页/, '🌐'], [/^派出子任务/, '🧩'], [/^向你提问/, '❓']];
+const toolChip = t => `<span>${(TOOL_ICON.find(([re]) => re.test(t)) || [0, '⚙'])[1]} ${esc(t)}</span>`;
+const expandedMsgs = new Set(); // 已展开的长消息，详情刷新时保持展开
+const isLong = t => t.length > 360 || t.split('\n').length > 7;
+
+function renderMessages(msgs, s) {
+  const out = [];
+  let steps = null; // 连续几条只调用工具的消息合并成一行时间线
+  const flush = () => {
+    if (!steps) return;
+    // 连续相同的步骤合并成「×N」，比如反复运行同一个命令
+    const runs = [];
+    for (const t of steps.tools) {
+      if (runs.length && runs[runs.length - 1].t === t) runs[runs.length - 1].n++;
+      else runs.push({ t, n: 1 });
+    }
+    const labels = runs.map(r => (r.n > 1 ? `${r.t} ×${r.n}` : r.t));
+    const shown = labels.slice(-6), more = labels.length - shown.length;
+    const when = steps.t0 === steps.t1 || hhmm(steps.t0) === hhmm(steps.t1) ? hhmm(steps.t0) : `${hhmm(steps.t0)}–${hhmm(steps.t1)}`;
+    out.push(`<div class="msg steps"><span class="when">${when}</span>
+      <div class="msg-tools">${more > 0 ? `<span class="more-steps">前面还有 ${more} 步</span>` : ''}${shown.map(toolChip).join('')}</div></div>`);
+    steps = null;
+  };
+  msgs.forEach((m, i) => {
+    const text = cleanText(m.text);
+    if (m.role === 'event') { flush(); out.push(`<div class="msg-event">⏹ ${esc(text)} · ${hhmm(m.t)}</div>`); return; }
+    if (m.role !== 'user' && !m.thinking && !text && m.tools?.length) {
+      steps ||= { t0: m.t, t1: m.t, tools: [] };
+      steps.t1 = m.t; steps.tools.push(...m.tools);
+      return;
+    }
+    if (!text && !m.thinking && !m.tools?.length) return; // 清理后什么都不剩（比如整条都是系统提醒）
+    flush();
+    const id = `${m.t}-${i}`;
+    const head = `<div class="msg-meta"><span>${m.role === 'user' ? '你' : esc(NAMES[s?.source] || 'AI')}</span>
+      ${m.model ? `<span>${esc(m.model)}</span>` : ''}<span>${hhmm(m.t)}</span></div>`;
+    const think = m.thinking ? `<details class="think"><summary>💭 思考过程（点击展开）</summary><pre>${esc(m.thinking)}</pre></details>` : '';
+    const long = text && isLong(text), open = expandedMsgs.has(id);
+    const body = text ? `<div class="msg-text md ${long && !open ? 'clamp' : ''}">${md(text)}</div>
+      ${long ? `<button class="more" data-id="${id}">${open ? '收起' : '展开全文'}</button>` : ''}` : '';
+    const tools = m.tools?.length ? `<div class="msg-tools">${m.tools.map(toolChip).join('')}</div>` : '';
+    out.push(`<div class="msg ${m.role}">${head}${think}${body}${tools}</div>`);
+  });
+  flush();
+  return out.join('');
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('#detailBody .more'); if (!b) return;
+  const textEl = b.previousElementSibling;
+  const open = textEl.classList.toggle('clamp') === false;
+  open ? expandedMsgs.add(b.dataset.id) : expandedMsgs.delete(b.dataset.id);
+  b.textContent = open ? '收起' : '展开全文';
+});
 let detailKey = null, detailUpdated = 0;
 async function loadDetail(key, keepScroll = false) {
   const body = $('#detailBody');
@@ -697,24 +770,14 @@ async function loadDetail(key, keepScroll = false) {
     if (detailKey !== key) return;
     detailUpdated = data.session?.updatedAt || Date.now();
     const msgs = data.messages || [];
-    body.innerHTML = msgs.length ? msgs.map(m => {
-      if (m.role !== 'user' && !m.thinking && !m.text && m.tools?.length) {
-        return `<div class="msg compact"><span>${hhmm(m.t)}</span>
-          <div class="msg-tools">${m.tools.map(t => `<span>⚙ ${esc(t)}</span>`).join('')}</div></div>`;
-      }
-      const head = `<div class="msg-meta"><span>${m.role === 'user' ? '你' : esc(NAMES[s?.source] || 'AI')}</span>
-        ${m.model ? `<span>${esc(m.model)}</span>` : ''}<span>${hhmm(m.t)}</span></div>`;
-      const think = m.thinking ? `<details class="think"><summary>💭 思考过程（点击展开）</summary><pre>${esc(m.thinking)}</pre></details>` : '';
-      const tools = m.tools?.length ? `<div class="msg-tools">${m.tools.map(t => `<span>⚙ ${esc(t)}</span>`).join('')}</div>` : '';
-      const text = m.text ? `<div class="msg-text">${esc(m.text)}</div>` : '';
-      return `<div class="msg ${m.role}">${head}${think}${tools}${text}</div>`;
-    }).join('') : '<div class="blank">暂无对话详情<br><span class="small">下次 AI 触发新动作时会自动同步最近对话与思考过程</span></div>';
+    body.innerHTML = (msgs.length && renderMessages(msgs, s)) || '<div class="blank">暂无对话详情<br><span class="small">下次 AI 触发新动作时会自动同步最近对话与思考过程</span></div>';
     if (!keepScroll || prevBottom) body.scrollTop = body.scrollHeight;
   } catch {
     if (detailKey === key && !keepScroll) body.innerHTML = '<div class="blank">加载失败</div>';
   }
 }
 function openDetail(key) {
+  if (detailKey !== key) expandedMsgs.clear();
   detailKey = key; detailUpdated = 0;
   $('#detail').hidden = false;
   loadDetail(key, false);
