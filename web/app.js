@@ -431,7 +431,7 @@ $('#ovGemini')?.addEventListener('click', () => goTo(2));
 const STATUS = {
   attention: { icon: '⚠', label: '需要你处理', order: 0, c: 'var(--warning)' },
   running: { icon: '<i class="spin"></i>', label: '运行中', order: 1, c: 'var(--gemini)' },
-  done: { icon: '✓', label: '待验收', order: 2, c: 'var(--good)' },
+  done: { icon: '✓', label: '已完成', order: 2, c: 'var(--good)' },
   waiting: { icon: '○', label: '待输入', order: 3, c: 'var(--muted)' },
   idle: { icon: '…', label: '空闲', order: 4, c: 'var(--muted)' },
   ended: { icon: '■', label: '已结束', order: 5, c: 'var(--muted)' },

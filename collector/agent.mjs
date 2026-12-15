@@ -248,8 +248,8 @@ function describeTool(name, args) {
   const host = u => { try { return new URL(u).host; } catch { return ''; } };
   if (n === 'task' || n === 'agent') return `派出子任务${a.description ? ' · ' + short(a.description) : ''}`;
   if (n === 'todowrite') return '更新待办清单';
-  if (n === 'askuserquestion') {
-    // 把问题和选项带上，手机上看一眼就知道 Claude 在问什么
+  if (n === 'askuserquestion' || n === 'ask_question') {
+    // 把问题和选项带上，手机上看一眼就知道 AI 在问什么
     const q = Array.isArray(a.questions) ? a.questions[0] : a;
     const text = String(q?.question || '').replace(/\s+/g, ' ').trim().slice(0, 120);
     const opts = Array.isArray(q?.options) ? q.options.map(o => String(o?.label ?? o).trim()).filter(Boolean).slice(0, 4) : [];
@@ -277,6 +277,10 @@ async function runHook(source) {
   const messages = tPath ? readTranscriptTail(tPath, isAgy, 20) : undefined;
   const toolName = input.toolCall?.name || input.tool_name;
   const toolArgs = input.toolCall?.args || input.tool_input;
+  const needsApproval = isAgy && event === 'PreToolUse' && (
+    toolName === 'ask_question' ||
+    (toolName === 'run_command' && toolArgs?.BypassSandbox === true)
+  );
   const rawPrompt = input.lastUserInput || input.prompt || '';
   const prompt = rawPrompt ? extractUserText(rawPrompt).replace(/\s+/g, ' ').slice(0, 80) : undefined;
   const lastReply = messages?.slice().reverse().find(m => m.role === 'assistant' && m.text)?.text;
@@ -289,6 +293,7 @@ async function runHook(source) {
       cwd: input.cwd || input.workspacePaths?.[0],
       tool: toolName,
       action: describeTool(toolName, toolArgs),
+      needs_approval: needsApproval || undefined,
       prompt,
       reply: lastReply ? lastReply.replace(/\s+/g, ' ').slice(0, 120) : undefined,
       model: input.modelName || input.model,
@@ -898,6 +903,7 @@ function runSetup() {
   ah['ai-dashboard'] = {
     SessionStart: [h],
     PreInvocation: [h],
+    PreToolUse: [{ matcher: 'ask_question|run_command', hooks: [h] }],
     PostToolUse: [{ matcher: '*', hooks: [h] }],
     Stop: [h],
   };
