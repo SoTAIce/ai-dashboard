@@ -5,9 +5,11 @@ import android.app.Activity;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.os.BatteryManager;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.Uri;
@@ -282,6 +284,43 @@ public class MainActivity extends Activity {
         public void disableHomeMode() {
             runOnUiThread(() -> getPackageManager().setComponentEnabledSetting(homeAlias(),
                     PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP));
+        }
+
+        /**
+         * 电量、充电状态、温度和电池健康，返回 JSON。网页本身读不到温度，所以由原生代码读系统的电池广播。
+         * ACTION_BATTERY_CHANGED 是粘性广播，传 null 接收器就能直接拿到最近一次的状态，不需要权限。
+         */
+        @JavascriptInterface
+        public String getBattery() {
+            Intent b = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+            if (b == null) return "{}";
+            int level = b.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+            int scale = b.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
+            int status = b.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
+            int plugged = b.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0);
+            int temp = b.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Integer.MIN_VALUE); // 单位：0.1°C
+            int health = b.getIntExtra(BatteryManager.EXTRA_HEALTH, BatteryManager.BATTERY_HEALTH_UNKNOWN);
+            String pluggedName = plugged == BatteryManager.BATTERY_PLUGGED_AC ? "ac"
+                    : plugged == BatteryManager.BATTERY_PLUGGED_USB ? "usb"
+                    : plugged == BatteryManager.BATTERY_PLUGGED_WIRELESS ? "wireless"
+                    : plugged != 0 ? "other" : "none";
+            String healthName;
+            switch (health) {
+                case BatteryManager.BATTERY_HEALTH_GOOD: healthName = "good"; break;
+                case BatteryManager.BATTERY_HEALTH_OVERHEAT: healthName = "overheat"; break;
+                case BatteryManager.BATTERY_HEALTH_DEAD: healthName = "dead"; break;
+                case BatteryManager.BATTERY_HEALTH_OVER_VOLTAGE: healthName = "over_voltage"; break;
+                case BatteryManager.BATTERY_HEALTH_COLD: healthName = "cold"; break;
+                case BatteryManager.BATTERY_HEALTH_UNSPECIFIED_FAILURE: healthName = "failure"; break;
+                default: healthName = "unknown";
+            }
+            boolean charging = status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL;
+            return "{\"level\":" + (level >= 0 && scale > 0 ? Math.round(level * 100f / scale) : -1)
+                    + ",\"charging\":" + charging
+                    + ",\"full\":" + (status == BatteryManager.BATTERY_STATUS_FULL)
+                    + ",\"plugged\":\"" + pluggedName + "\""
+                    + ",\"tempC\":" + (temp == Integer.MIN_VALUE ? "null" : String.valueOf(temp / 10f))
+                    + ",\"health\":\"" + healthName + "\"}";
         }
 
         @JavascriptInterface

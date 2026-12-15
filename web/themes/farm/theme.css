@@ -113,6 +113,7 @@
 [data-fx=farm] .dots button { border: 0; box-shadow: none; clip-path: none; }
 [data-fx=farm] .dots button::after { border-radius: 0; background: var(--cream); box-shadow: 2px 2px 0 var(--wood-dark); }
 [data-fx=farm] .dots button.on::after { background: var(--accent); }
+[data-fx=farm] .rail .batt { background: var(--card); border: 2px solid var(--wood); border-radius: 0; box-shadow: 2px 2px 0 var(--wood-dark); }
 [data-fx=farm] .rail-btn { background: var(--card); border: 2px solid var(--wood); box-shadow: 2px 2px 0 var(--wood-dark); }
 [data-fx=farm] input[type=number], [data-fx=farm] input[type=password] { border-radius: 0; border: 2px solid var(--wood); background: var(--cream); }
 
