@@ -606,10 +606,14 @@ function hideAlert(remember = false) {
 }
 function checkAttentionAlert() {
   if (alertPreview) return;
-  const s = activeSessions().find(x => x.status === 'attention');
-  if (!s) { if (alertSession) hideAlert(false); return; }
-  const since = s.attentionSince || s.updatedAt; // 同一次「需要处理」期间的多个事件只提醒一次
-  if (dismissedAlerts.get(s.key) === since) return;
+  const sinceOf = x => x.attentionSince || x.updatedAt; // 同一次「需要处理」期间的多个事件只提醒一次
+  // 还没被「我知道了」关掉的待处理会话（可能有好几个）
+  const pending = activeSessions().filter(x => x.status === 'attention' && dismissedAlerts.get(x.key) !== sinceOf(x));
+  // 正在显示的那个已经处理完（或已关掉）：先收起，不能一直挂着
+  if (alertSession && !pending.some(x => x.key === alertSession.key && sinceOf(x) === sinceOf(alertSession))) hideAlert(false);
+  const s = pending[0];
+  if (!s) return;
+  const since = sinceOf(s);
   showAlert(s, false);
   if (chimedAlerts.get(s.key) !== since) {
     chimedAlerts.set(s.key, since);
