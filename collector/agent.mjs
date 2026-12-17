@@ -67,7 +67,7 @@ async function post(route, body, timeoutMs = 10000) {
     body: JSON.stringify({ device: CFG.device, ...body }),
     signal: AbortSignal.timeout(timeoutMs),
   });
-  if (!res.ok) throw new Error(`服务器返回 ${res.status}`);
+  if (!res.ok) throw Object.assign(new Error(`服务器返回 ${res.status}`), { status: res.status });
 }
 
 function readStdin() {
@@ -121,15 +121,40 @@ function packBatches(items) {
   const lastWithMsgs = new Map();
   items.forEach((it, i) => { if (it.messages) lastWithMsgs.set(`${it.source}:${it.session_id}`, i); });
   items.forEach((it, i) => { if (it.messages && lastWithMsgs.get(`${it.source}:${it.session_id}`) !== i) delete it.messages; });
+  // 按字节算：服务器按字节限制（512KB），中文一个字 3 字节，按字符数算会超限
+  const bytes = x => Buffer.byteLength(JSON.stringify(x));
   const batches = []; let cur = [], size = 0;
   for (const it of items) {
-    let len = JSON.stringify(it).length;
-    if (len > 400_000) { delete it.messages; len = JSON.stringify(it).length; }
-    if (cur.length && size + len > 300_000) { batches.push(cur); cur = []; size = 0; }
+    let len = bytes(it);
+    if (len > 300_000) { delete it.messages; len = bytes(it); }
+    if (cur.length && size + len > 380_000) { batches.push(cur); cur = []; size = 0; }
     cur.push(it); size += len;
   }
   if (cur.length) batches.push(cur);
   return batches;
+}
+
+// 发一批。服务器拒收（太大、格式问题）时，去掉对话记录再试一次；还不行就丢掉这一批并记日志，
+// 绝不能让一批坏数据卡住整个队列，否则之后的事件（包括批准提醒）全都发不出去。
+// 网络不通时原样抛出，留到下次重试。
+async function sendBatch(batch) {
+  const send = items => post('/api/batch', { sentAt: Date.now(), items }, 20000);
+  try { return await send(batch); }
+  catch (err) {
+    const rejected = err.status >= 400 && err.status < 500 && err.status !== 401;
+    const hasMsgs = batch.some(it => it.messages);
+    // 旧版服务器遇到超大请求会直接断开（看起来像网络错误），所以带对话记录的一批也试一次精简版
+    if (!rejected && !hasMsgs) throw err;
+    const slim = batch.map(({ messages, ...rest }) => rest);
+    try { return await send(slim); }
+    catch (err2) {
+      if (err2.status >= 400 && err2.status < 500 && err2.status !== 401) {
+        log(`服务器拒收一批 ${batch.length} 条事件（${err2.message}），已跳过`);
+        return;
+      }
+      throw err2;
+    }
+  }
 }
 
 async function flush() {
@@ -145,14 +170,14 @@ async function flush() {
       try {
         const batches = packBatches(items);
         for (let i = 0; i < batches.length; i++) {
-          await post('/api/batch', { sentAt: Date.now(), items: batches[i] }, 20000);
+          await sendBatch(batches[i]);
           // 已发出的部分去掉，失败时只重发剩下的
           fs.writeFileSync(SENDING, batches.slice(i + 1).flat().map(x => JSON.stringify(x) + '\n').join(''));
         }
         fs.unlinkSync(SENDING);
       } catch (err) {
         log(`发送失败，稍后重试：${err.message}`);
-        break; // 留着 sending.jsonl，下次 hook 或后台采集时再发
+        break; // 网络不通：留着 sending.jsonl，下次 hook 或后台采集时再发
       }
       await new Promise(r => setTimeout(r, 300)); // 稍等，把这期间新来的事件一起发
     }
@@ -828,19 +853,23 @@ async function collectUsage() {
 // 后台采集：补发积压事件 + 统计用量 + 读 Antigravity 额度。watch 模式每分钟一次，Claude 接口降频为每 5 分钟一次
 const CLAUDE_LIMITS_INTERVAL_MS = 5 * 60 * 1000;
 async function runUsage(watch, quiet) {
-  let lastClaudeAt = 0, lastClaudeOk = false;
+  let lastClaudeOk = false;
   const once = async () => {
     await flush().catch(() => {});
     const u = await collectUsage().catch(err => ({ results: [err.message] }));
     let clLabel = lastClaudeOk ? '✓(缓存)' : '未读到';
-    if (!watch || Date.now() - lastClaudeAt >= CLAUDE_LIMITS_INTERVAL_MS) {
-      lastClaudeAt = Date.now();
+    // 额度接口有频率限制：不管是后台采集还是 hook 临时拉起的进程，都按同一个间隔读（跨进程的时间戳文件）
+    if (!throttled('claude-limits', CLAUDE_LIMITS_INTERVAL_MS)) {
       const cl = await collectClaudeLimits();
       lastClaudeOk = !!cl;
       clLabel = cl ? '✓' : '未读到';
     }
-    const ag = await collectAntigravity();
-    const line = `用量 ${u.results.join('，')}；Claude 额度 ${clLabel}；Antigravity 额度 ${ag ? `✓ ${ag.items.length} 项` : '未读到'}`;
+    let agLabel = '跳过（未到间隔）';
+    if (!throttled('agy-limits', 55_000)) {
+      const ag = await collectAntigravity();
+      agLabel = ag ? `✓ ${ag.items.length} 项` : '未读到';
+    }
+    const line = `用量 ${u.results.join('，')}；Claude 额度 ${clLabel}；Antigravity 额度 ${agLabel}`;
     if (watch) try { fs.writeFileSync(BEAT, line); } catch { }
     if (!quiet && (process.stdout.isTTY || watch)) console.log(`[${new Date().toLocaleTimeString()}] ${line}`);
   };

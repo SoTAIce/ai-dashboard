@@ -76,9 +76,21 @@ const STATUS_BY_EVENT = {
 
 const str = (v, n = 200) => (typeof v === 'string' ? v.slice(0, n) : undefined);
 
-// ts：事件在电脑上产生的时间（已换算成服务器时钟）。按它排序，网络先后到达不会把状态弄乱
+const ATTENTION_NOTIFICATIONS = new Set([
+  'permission_prompt', 'elicitation_dialog', 'elicitation_url_dialog', 'agent_needs_input', 'quota_auto_resume_stale',
+]);
+function notificationNeedsYou(e) {
+  if (e.notification_type) return ATTENTION_NOTIFICATIONS.has(e.notification_type);
+  // 旧版 Claude Code 没有 notification_type：按文案判断，「等你输入」的空闲提醒不算
+  return !/waiting for your input/i.test(String(e.message || ''));
+}
+
+// 判断事件先后：同一台电脑发来的事件，直接比电脑上产生的原始时间（srcTs，同一个时钟，不会乱序）。
+// 不能用换算到服务器时钟后的时间比：换算用的「服务器收到时间 - 电脑发出时间」里混着这一批的网络耗时，
+// 新建 HTTPS 连接的一批慢、复用连接的一批快，相差几百毫秒就会把紧跟在后面的事件（比如权限请求）误判成旧事件丢掉。
+// ts（换算后的服务器时间）只用来显示和计时。
 function applyEvent(e) {
-  const now = Math.min(Date.now(), Number(e.ts) > 0 ? Number(e.ts) : Date.now());
+  let now = Math.min(Date.now(), Number(e.ts) > 0 ? Number(e.ts) : Date.now());
   const source = str(e.source, 20) || 'unknown';
   const sid = str(e.session_id, 100) || `${source}-unknown`;
   const key = `${source}:${sid}`;
@@ -91,15 +103,21 @@ function applyEvent(e) {
   s.project = s.cwd ? s.cwd.split(/[\\/]/).filter(Boolean).pop() : s.project;
   s.events += 1;
   if (e.model) s.model = str(e.model, 80);
-  const stale = now < (s.updatedAt || 0); // 比已处理的事件更早，只补充信息，不改状态
+  const srcTs = Number(e.srcTs) > 0 ? Number(e.srcTs) : 0;
+  const device = str(e.device, 60) || '';
+  const sameClock = srcTs && s.lastSrcTs && s.lastSrcDevice === device;
+  // 比已处理的事件更早：只补充信息，不改状态
+  const stale = sameClock ? srcTs < s.lastSrcTs : now < (s.updatedAt || 0);
   if (!stale) {
+    if (srcTs) { s.lastSrcTs = srcTs; s.lastSrcDevice = device; }
+    now = Math.max(now, s.updatedAt || 0); // 显示用的时间不倒退
     s.lastEvent = event;
     s.updatedAt = now;
     const wasRunning = s.status === 'running';
     const wasAttention = s.status === 'attention';
     let status = STATUS_BY_EVENT[event];
-    // 本轮结束 60 秒后的「等待输入」提醒不是需要确认的事，不能弹窗响铃
-    if (event === 'Notification' && e.notification_type === 'idle_prompt') status = undefined;
+    // Notification 有很多种（登录成功、子任务完成、空闲提醒……），只有真正要你操作的才弹窗响铃
+    if (event === 'Notification' && !notificationNeedsYou(e)) status = undefined;
     // AskUserQuestion / ask_question / Antigravity BypassSandbox 命令：需要用户批准或回答
     const asking = (event === 'PreToolUse' || event === 'BeforeTool') && (e.tool === 'AskUserQuestion' || e.tool === 'ask_question');
     const agyApprove = Boolean(e.needs_approval) && !asking;
@@ -176,12 +194,17 @@ function applyLimits(b) {
   const rl = b.limits?.rate_limits;
   const hasRl = !!(rl && typeof rl === 'object' && Object.keys(rl).length);
   const hasItems = Array.isArray(b.items) && b.items.length > 0;
-  if (hasRl) {
+  // 这份额度是什么时候读到的：电脑断网时排队的旧数据，补发上来时不能覆盖更新的数据，
+  // 也不能写进历史（历史里出现更低的百分比会被当成窗口重置，把用完预测的历史清空）。
+  // 换算时间里混着网络耗时，所以留 30 秒余量；超过 10 分钟的旧数据也不再当成当前额度。
+  const dataAt = Number(b.ts) > 0 ? Math.min(now, Number(b.ts)) : now;
+  const outdated = now - dataAt > 10 * 60_000 || (prev.dataAt && dataAt < prev.dataAt - 30_000);
+  if (hasRl && !outdated) {
     next.rate_limits = { ...(prev.rate_limits || {}), ...rl };
-    next.history = updateHistory(prev.history, rl, now); // 看板据此估算多久用完
+    next.history = updateHistory(prev.history, rl, dataAt); // 看板据此估算多久用完
   }
-  if (hasItems) { next.items = b.items.slice(0, 12); next.plan = str(b.plan, 60); } // Antigravity 各组模型的额度
-  if (hasRl || hasItems) { next.receivedAt = now; delete next.error; }
+  if (hasItems && !outdated) { next.items = b.items.slice(0, 12); next.plan = str(b.plan, 60); } // Antigravity 各组模型的额度
+  if ((hasRl || hasItems) && !outdated) { next.receivedAt = now; next.dataAt = Math.max(dataAt, prev.dataAt || 0); delete next.error; }
   if (b.error && typeof b.error === 'object') {
     // 电脑时钟换算成服务器时钟
     const offset = Number(b.sentAt) > 0 ? now - Number(b.sentAt) : 0;
@@ -255,13 +278,15 @@ function send(res, code, obj) {
 }
 function readJson(req) {
   return new Promise((resolve, reject) => {
-    let size = 0; const chunks = [];
+    let size = 0, tooBig = false; const chunks = [];
     req.on('data', c => {
       size += c.length;
-      if (size > MAX_BODY) { reject(new Error('too large')); req.destroy(); return; }
+      if (size > 8 * MAX_BODY) { req.destroy(); reject(new Error('too large')); return; } // 太离谱的直接断开
+      if (size > MAX_BODY) { tooBig = true; chunks.length = 0; return; } // 读完再回 413，不直接断开
       chunks.push(c);
     });
     req.on('end', () => {
+      if (tooBig) { reject(Object.assign(new Error('too large'), { status: 413 })); return; }
       try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')); }
       catch { reject(new Error('bad json')); }
     });
@@ -304,7 +329,7 @@ const server = http.createServer(async (req, res) => {
         // 电脑端队列批量补发：按产生时间排序，并把电脑时钟换算成服务器时钟
         const offset = Number(body.sentAt) > 0 ? Date.now() - Number(body.sentAt) : 0;
         const items = (Array.isArray(body.items) ? body.items.slice(0, 500) : [])
-          .map(it => ({ device, ...it, ts: Number(it.ts) > 0 ? Number(it.ts) + offset : Date.now() }))
+          .map(it => ({ device, ...it, srcTs: Number(it.ts) > 0 ? Number(it.ts) : 0, ts: Number(it.ts) > 0 ? Number(it.ts) + offset : Date.now() }))
           .sort((a, b) => a.ts - b.ts);
         for (const it of items) it.kind === 'limits' ? applyLimits(it) : applyEvent(it);
       } else if (p === '/api/event') applyEvent(body);
@@ -353,7 +378,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET') return serveStatic(req, res, url);
     send(res, 405, { error: 'method not allowed' });
   } catch (err) {
-    send(res, 400, { error: err.message });
+    send(res, err.status || 400, { error: err.message });
   }
 });
 

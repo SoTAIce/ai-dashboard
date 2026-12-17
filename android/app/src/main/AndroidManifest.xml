@@ -4,6 +4,8 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- 监听网络恢复，断网后自动重连看板 -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- 「需要你确认」时震动提醒：WebView 里的 navigator.vibrate 需要这个权限，没有时会静默失效 -->
+    <uses-permission android:name="android.permission.VIBRATE" />
 
     <!-- usesCleartextTraffic：允许填 http:// 地址做局域网测试；正式使用请用 https -->
     <application

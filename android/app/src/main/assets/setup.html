@@ -140,6 +140,7 @@
   function readForm() {
     let url;
     if (!$('server').value.trim()) { showError('请填写服务器地址', false); return null; }
+    if (/\s/.test($('server').value.trim())) { showError('地址格式不对：中间不能有空格，例如 https://dash.example.com', false); return null; }
     try { url = normalize($('server').value); }
     catch { showError('地址格式不对，例如 https://dash.example.com', false); return null; }
     return { url, token: cleanToken($('token').value) };
