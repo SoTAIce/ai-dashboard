@@ -292,6 +292,18 @@ function describeTool(name, args) {
   return f ? `${name} · ${f}` : name;
 }
 
+// ---------- 和 Tengen 分工 ----------
+// Tengen 开着「手机看板」时，它启动的对话由它自己上报（帮手的事也归到负责人那张卡片）。
+// hook 再报一次就会变成两张卡片、响两次，所以这里跳过；用量和额度仍由采集器负责。
+// Tengen 把看板地址写在它数据目录的 dashboard.json 里（没有口令），停止推送或退出时会删掉。
+function tengenReports(isAgy) {
+  const dir = process.env.TENGEN_HOME;
+  if (!dir || process.env.TENGEN_AGENT !== (isAgy ? 'antigravity' : 'claude')) return false;
+  let to;
+  try { to = JSON.parse(fs.readFileSync(path.join(dir, 'dashboard.json'), 'utf8')).server; } catch { return false; }
+  return typeof to === 'string' && to.replace(/\/+$/, '') === CFG.server; // 推给别的看板就不算
+}
+
 // ---------- hook ----------
 async function runHook(source) {
   const input = parse(await readStdin());
@@ -311,7 +323,7 @@ async function runHook(source) {
   const rawPrompt = input.lastUserInput || input.prompt || '';
   const prompt = rawPrompt ? extractUserText(rawPrompt).replace(/\s+/g, ' ').slice(0, 80) : undefined;
   const lastReply = messages?.slice().reverse().find(m => m.role === 'assistant' && m.text)?.text;
-  try {
+  if (!tengenReports(isAgy)) try {
     enqueue({
       kind: 'event',
       source: isAgy ? 'gemini' : source,

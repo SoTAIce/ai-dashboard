@@ -1,6 +1,6 @@
 :root {
   --bg: #0f1115; --card: #171a20; --text: #eef0f3; --muted: #8b929c; --border: #252932;
-  --accent: #e76624; --claude: #e76624; --gemini: #338ced;
+  --accent: #e76624; --claude: #e76624; --gemini: #338ced; --codex: #a27bf2;
   --good: #0aac23; --warning: #fbb315; --critical: #dc3c3d;
   --scale: 1; --radius: 22px; --gap: 14px; --pad: 18px;
   color-scheme: dark;
@@ -94,6 +94,10 @@ input.wide { width: 15em; }
 
 /* ---------- 总览（时钟 + 专属形象与实际用量） ---------- */
 .overview { grid-template-columns: minmax(210px, 1.05fr) 1fr 1fr; }
+.overview.three { grid-template-columns: minmax(190px, 1fr) repeat(3, minmax(0, .82fr)); }
+.ov-provider[hidden], .us-card[hidden] { display: none; }
+.overview.three .ov-provider { padding-inline: 10px; }
+.overview.three .q-chip { padding-inline: 6px; font-size: .7em; letter-spacing: -.01em; }
 .ov-time { display: flex; flex-direction: column; justify-content: center; min-width: 0; overflow: hidden; padding-left: 4px; }
 .clock {
   font-size: clamp(2.4rem, min(20vh, 9.2vw), 11vw); font-weight: 200; line-height: .95; letter-spacing: -.03em;
@@ -106,7 +110,8 @@ input.wide { width: 15em; }
 .ov-sess .s { margin-left: auto; color: var(--muted); font-size: .82em; flex: none; }
 .ov-provider { display: flex; flex-direction: column; align-items: center; justify-content: space-between; gap: 6px; padding: 14px 14px 12px; text-align: center; cursor: pointer; }
 .ov-provider .head { align-self: stretch; display: flex; align-items: center; gap: 8px; }
-.ov-provider .head .sub { margin-left: auto; font-size: .78em; color: var(--muted); }
+.ov-provider .head .sub { margin-left: auto; font-size: .78em; color: var(--muted); white-space: nowrap; }
+.ov-provider .head .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ov-provider .foot { align-self: stretch; display: flex; justify-content: space-around; gap: 8px; padding-top: 2px; }
 .avatar-stage { position: relative; display: grid; place-items: center; flex: 1; min-height: 0; width: 100%; padding: 2px 0; }
 .avatar-frame {
@@ -160,6 +165,10 @@ input.wide { width: 15em; }
 .usage-page { grid-template-rows: auto 1fr; }
 .usage-bar { display: flex; align-items: center; gap: 12px; }
 .usage-grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--gap); min-height: 0; }
+.usage-grid.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.usage-grid.three .us-card { padding-inline: 12px; }
+.usage-grid.three .us-hero { gap: 10px; }
+.usage-grid.three .us-inline { gap: 2px 8px; }
 .us-card { display: flex; flex-direction: column; gap: 10px; min-height: 0; overflow: hidden; padding: 14px 16px; }
 .us-hero { display: flex; align-items: center; gap: 14px; flex: none; }
 .us-hero .ring { flex: none; }
@@ -417,6 +426,11 @@ html.stale .ov-provider, html.stale .us-card { filter: grayscale(.75); opacity: 
   .page { overflow-y: auto; grid-template-columns: 1fr !important; grid-template-rows: none !important; align-content: start;
     padding: calc(env(safe-area-inset-top) + 16px) 16px 60px; }
   .provider .quota { grid-row: auto; }
+  .page, .usage-grid { grid-auto-rows: max-content; } /* 按内容撑开，不够高就滚动 */
+  .ov-time { overflow: visible; }
+  .avatar-stage { flex: none; }
+  .us-chart-wrap { flex: none; }
+  .usage-grid, .usage-grid.three { grid-template-columns: minmax(0, 1fr); }
   .chart { min-height: 160px; }
   .clock { font-size: 22vw; }
   .stats { grid-template-columns: repeat(2, 1fr); row-gap: 14px; }

@@ -1,8 +1,8 @@
 'use strict';
 // ===== 设置与主题 =====
 const SERIES = { // 已用配色校验工具验证过的色值，按深浅模式分开
-  dark: { claude: '#e76624', gemini: '#338ced' },
-  light: { claude: '#f47230', gemini: '#257de0' },
+  dark: { claude: '#e76624', gemini: '#338ced', codex: '#a27bf2' },
+  light: { claude: '#f47230', gemini: '#257de0', codex: '#7d55d6' },
 };
 const THEMES = {
   night:  { name: '墨夜', mode: 'dark',  bg: '#0f1115', card: '#171a20', text: '#eef0f3', muted: '#8b929c', border: '#252932', accent: '#e76624' },
@@ -13,9 +13,9 @@ const THEMES = {
   sea:    { name: '海盐', mode: 'light', bg: '#eaf0f6', card: '#ffffff', text: '#122030', muted: '#5a6878', border: '#d6e0ea', accent: '#257de0' },
   // 特效主题：fx 指向 web/themes/<fx>/ 下的 theme.css + theme.js，选中时才加载
   cyber:  { name: '2077', mode: 'dark', fx: 'cyber', bg: '#07070d', card: '#0d0e19', text: '#e6f6ff', muted: '#7d8ba6', border: '#262b44', accent: '#fcee0a',
-            series: { claude: '#fcee0a', gemini: '#00f0ff' }, good: '#00ff9f', warning: '#ff9e1b', critical: '#ff003c' },
+            series: { claude: '#fcee0a', gemini: '#00f0ff', codex: '#d58bff' }, good: '#00ff9f', warning: '#ff9e1b', critical: '#ff003c' },
   farm:   { name: '田园', mode: 'light', fx: 'farm', bg: '#8fc6f2', card: '#f6e3b4', text: '#3d2412', muted: '#7a5634', border: '#8a4f24', accent: '#d9661c',
-            series: { claude: '#d9661c', gemini: '#2f78c4' }, good: '#4d9a26', warning: '#c98a12', critical: '#c0392b' },
+            series: { claude: '#d9661c', gemini: '#2f78c4', codex: '#8452a8' }, good: '#4d9a26', warning: '#c98a12', critical: '#c0392b' },
 };
 const STATUS_DEFAULTS = { good: '#0aac23', warning: '#fbb315', critical: '#dc3c3d' };
 const DEFAULTS = {
@@ -84,6 +84,7 @@ function applyTheme() {
   root.setProperty('--accent', settings.accent || t.accent);
   root.setProperty('--claude', s.claude);
   root.setProperty('--gemini', s.gemini);
+  root.setProperty('--codex', s.codex);
   root.setProperty('--scale', settings.scale);
   root.setProperty('--warning-ink', t.mode === 'light' ? '#8a5a00' : (t.warning || '#fbb315')); // 浅色背景上黄字需要更深
   root.setProperty('color-scheme', t.mode);
@@ -154,9 +155,19 @@ function resetCountdown(ms) {
   return m < 60 ? `${m}分后重置` : `${h}h${m % 60 ? (m % 60) + 'm' : ''}后重置`;
 }
 const toMs = v => (typeof v === 'number' ? (v < 1e12 ? v * 1000 : v) : Date.parse(v) || null);
-const NAMES = { claude: 'Claude', gemini: 'Antigravity' };
+const NAMES = { claude: 'Claude', gemini: 'Antigravity', codex: 'Codex' };
+const SOURCES = Object.keys(NAMES);
+const CARD = { claude: 'Claude', gemini: 'Gemini', codex: 'Codex' }; // 页面里卡片 id 的后半截
+// Codex 的数据只有 Tengen 会送来。没用 Tengen、或一周没收到过的，就不占地方
+const CODEX_KEEP_MS = 7 * 24 * 3600 * 1000;
+function hasSource(source) {
+  if (source !== 'codex') return true;
+  const at = Math.max(Number(state.limits?.codex?.receivedAt) || 0, Number(state.usage?.codex?.receivedAt) || 0);
+  return serverNow() - at < CODEX_KEEP_MS || Object.values(state.sessions || {}).some(s => s.source === 'codex');
+}
 const vh = () => window.innerHeight;
 function avatarFor(source) {
+  if (source === 'codex') return 'avatars/codex.svg?v=1';
   const fx = THEMES[settings.theme]?.fx || '';
   const name = source === 'claude' ? 'claude' : 'agy';
   if (fx === 'farm') return `themes/farm/${name}.png?v=2`;
@@ -263,7 +274,7 @@ function quota(source) {
     h5 = makeRow('5 小时额度' + tag(rl.five_hour), pctOf(rl.five_hour), resetCountdown(r), false);
     h5.resetsAt = r; h5.official = true;
   } else if (u) {
-    const bud = Number(source === 'claude' ? settings.budgetClaude : settings.budgetGemini);
+    const bud = Number(settings[`budget${CARD[source]}`]); // Codex 没有估算值，只显示官方额度
     if (bud > 0) {
       const b = source === 'claude' ? u.block : null;
       const val = b?.tokens ?? u.windows.h5.tokens ?? 0;
@@ -276,7 +287,7 @@ function quota(source) {
     d7 = makeRow('7 天额度' + tag(rl.seven_day), pctOf(rl.seven_day), resetCountdown(r), false);
     d7.resetsAt = r; d7.official = true;
   } else if (u) {
-    const bud7 = Number(source === 'claude' ? settings.budgetClaude7d : settings.budgetGemini7d);
+    const bud7 = Number(settings[`budget${CARD[source]}7d`]);
     if (bud7 > 0) d7 = makeRow('7 天', (u.windows.d7.tokens || 0) / bud7 * 100, '', true);
   }
   if (h5) h5.win = 'five_hour';
@@ -286,7 +297,8 @@ function quota(source) {
 
 // ===== 每个数据来源自己的新鲜度：额度卡片各按各的 receivedAt 判断 =====
 // 电脑照常上报、但某个来源读取失败（令牌过期、接口变了）时，整页横幅不会出现，所以每张卡片要自己报。
-const LIMITS_STALE_MS = 15 * 60 * 1000; // Claude 额度每 5 分钟读一次，连续错过 3 次才算过期
+const LIMITS_STALE_MS = 25 * 60 * 1000; // Claude 和 Codex 的额度每 10 分钟读一次，连续错过 2 次才算过期
+const howToFix = source => (source === 'codex' ? '打开电脑上的 Tengen 就会继续更新' : '在电脑上运行 node agent.mjs doctor 查看');
 function sourceHealth(source) {
   const lim = state.limits?.[source];
   const rl = lim?.rate_limits;
@@ -302,13 +314,14 @@ function sourceHealth(source) {
 function sourceProblem(source) {
   const h = sourceHealth(source);
   if (h.err) return { ...h, text: `${NAMES[source]} 额度读取失败：${h.err.hint}` };
-  if (h.stale) return { ...h, text: `${NAMES[source]} 额度已 ${dur(h.age)}没更新，在电脑上运行 node agent.mjs doctor 查看` };
+  // Tengen 关着时 Codex 当然不更新，不算故障：卡片变灰就够了，不占横幅
+  if (h.stale && source !== 'codex') return { ...h, text: `${NAMES[source]} 额度已 ${dur(h.age)}没更新，${howToFix(source)}` };
   return null;
 }
 function healthHtml(source) {
   const h = sourceHealth(source);
   if (!h.err && !h.stale) return '';
-  const msg = h.err ? `读取失败：${h.err.hint}` : '额度没在更新，在电脑上运行 node agent.mjs doctor 查看';
+  const msg = h.err ? `读取失败：${h.err.hint}` : `额度没在更新，${howToFix(source)}`;
   const when = h.lastOk ? `数字停在 ${ago(h.lastOk - serverOffset)}` : '还没读到过额度';
   return `<div class="src-health${h.err ? ' err' : ''}" title="${esc(msg)}"><span class="sh-msg">⚠ ${esc(msg)}</span><span class="sh-when">${esc(when)}</span></div>`;
 }
@@ -331,9 +344,17 @@ function forecastHtml(f, { showIdle = false } = {}) {
 // ===== 渲染 =====
 let state = {};
 
+// 没有数据的来源不显示卡片；多出一张时，横屏的列数跟着变
+function hide(el, source) {
+  const on = hasSource(source);
+  el.hidden = !on;
+  if (source === 'codex') el.parentElement.classList.toggle('three', on);
+  return on;
+}
 function renderOverviewProvider(source) {
   const { u, h5, d7, color } = quota(source);
-  const el = document.getElementById(source === 'claude' ? 'ovClaude' : 'ovGemini');
+  const el = document.getElementById('ov' + CARD[source]);
+  if (!hide(el, source)) return;
   const mySess = visibleSessions().find(s => s.source === source);
   const stKey = mySess?.status || '';
   const avCls = stKey === 'running' ? 'busy' : stKey === 'attention' ? 'attention' : stKey === 'done' ? 'done' : '';
@@ -370,7 +391,8 @@ function renderOverviewProvider(source) {
 }
 
 function renderUsageProvider(source) {
-  const el = document.getElementById(source === 'claude' ? 'usClaude' : 'usGemini');
+  const el = document.getElementById('us' + CARD[source]);
+  if (!hide(el, source)) return;
   const { u, h5, d7, color } = quota(source);
   const win = settings.usageWin === 'd7' ? 'd7' : 'h5';
   const row = win === 'd7' ? d7 : h5;
@@ -382,7 +404,8 @@ function renderUsageProvider(source) {
     return;
   }
   const w = u?.windows || { h5: { tokens: 0, msgs: 0 }, today: { tokens: 0, msgs: 0 }, d7: { tokens: 0, msgs: 0 } };
-  const size = Math.round(Math.min(vh() * 0.25, 96));
+  const narrow = hasSource('codex') && window.innerWidth > window.innerHeight; // 横屏三张并排，圆环小一点
+  const size = Math.round(Math.min(vh() * 0.25, narrow ? 72 : 96));
   const rl = state.limits?.[source]?.rate_limits;
   const resetText = win === 'd7'
     ? (toMs(rl?.seven_day?.resets_at) ? mmdd(toMs(rl.seven_day.resets_at)) + ' 重置' : '')
@@ -418,8 +441,7 @@ function renderUsageProvider(source) {
 
 function renderUsagePage() {
   $('#usageWin')?.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.w === (settings.usageWin || 'h5')));
-  renderUsageProvider('claude');
-  renderUsageProvider('gemini');
+  SOURCES.forEach(renderUsageProvider);
 }
 $('#usageWin')?.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
@@ -427,6 +449,7 @@ $('#usageWin')?.addEventListener('click', e => {
 });
 $('#ovClaude')?.addEventListener('click', () => goTo(2));
 $('#ovGemini')?.addEventListener('click', () => goTo(2));
+$('#ovCodex')?.addEventListener('click', () => goTo(2));
 
 const STATUS = {
   attention: { icon: '⚠', label: '需要你处理', order: 0, c: 'var(--warning)' },
@@ -442,7 +465,7 @@ const EVENT_LABEL = {
   BeforeAgent: '收到新指令', AfterAgent: '本轮完成', BeforeTool: '调用工具', AfterTool: '工具完成',
   PreInvocation: '思考中', PostInvocation: '处理完成',
 };
-const srcColor = s => `var(--${s === 'gemini' ? 'gemini' : 'claude'})`;
+const srcColor = s => `var(--${NAMES[s] ? s : 'claude'})`;
 
 function sortedSessions() {
   return Object.values(state.sessions || {}).sort((a, b) =>
@@ -551,7 +574,7 @@ function renderSessions() {
       ${ctx}
       <div class="meta"><span>${esc(NAMES[s.source] || '')}${s.model ? ' · ' + esc(s.model) : ''}</span><span class="hint">点击查看对话与思考 ›</span></div>
     </div>`;
-  }).join('') : '<div class="blank">当前空闲<br><span class="small">Claude Code 或 Antigravity 开始工作后会实时出现在这里</span></div>';
+  }).join('') : '<div class="blank">当前空闲<br><span class="small">Claude Code、Antigravity 或 Codex 开始工作后会实时出现在这里</span></div>';
 
   const ovMax = 2;
   $('#ovSessions').innerHTML = (list.slice(0, ovMax).map(s => {
@@ -661,7 +684,7 @@ function playQuotaTone(level) {
 }
 function checkQuotaAlerts() {
   let changed = false;
-  for (const source of ['claude', 'gemini']) {
+  for (const source of SOURCES) {
     if (!sourceOk(source)) continue;
     const q = quota(source);
     for (const row of [q.h5, q.d7]) {
@@ -845,8 +868,7 @@ function renderSettingsInfo() {
 }
 
 function render() {
-  renderOverviewProvider('claude');
-  renderOverviewProvider('gemini');
+  SOURCES.forEach(renderOverviewProvider);
   renderUsagePage();
   renderSessions();
   checkQuotaAlerts();
@@ -922,7 +944,7 @@ function updateStatusBar() {
   } else if (!pages[current]?.matches('.overview, .usage-page')) {
     // 电脑在线，但某个来源读不到：把最该处理的那条放到横幅上（读取失败优先于单纯没更新）。
     // 总览和统计页的卡片上已经写了，就不在横幅上重复。
-    const probs = ['claude', 'gemini'].map(sourceProblem).filter(Boolean).sort((a, b) => !!b.err - !!a.err);
+    const probs = SOURCES.filter(hasSource).map(sourceProblem).filter(Boolean).sort((a, b) => !!b.err - !!a.err);
     if (probs.length) {
       kind = 'warn';
       text = probs[0].text + (probs.length > 1 ? `（另有 ${probs.length - 1} 项）` : '');

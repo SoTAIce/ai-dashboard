@@ -16,10 +16,11 @@
 
 | 内容 | 来源 | 说明 |
 |---|---|---|
-| Claude 5 小时 / 7 天额度和重置倒计时 | 官方用量接口 `api.anthropic.com/api/oauth/usage`，后台每分钟读一次；Claude Code 状态栏的 `rate_limits` 作为补充 | 官方数值，不用开着会话也会更新。令牌取自 `~/.claude/.credentials.json`，没有的话（只用桌面版）读 Claude 桌面版的加密令牌缓存（Windows，DPAPI 解密，只读、不上传）。令牌过期时打开一下 Claude 桌面版或 Claude Code 即可续期。诊断：`node agent.mjs claude` |
+| Claude 5 小时 / 7 天额度和重置倒计时 | 官方用量接口 `api.anthropic.com/api/oauth/usage`，后台每 10 分钟读一次（`claudeLimitsIntervalMin` 可改，最少 5），遇到限流（429）停 10 / 20 / 40 / 60 分钟再读；Claude Code 状态栏的 `rate_limits` 作为补充 | 官方数值，不用开着会话也会更新。令牌取自 `~/.claude/.credentials.json`，没有的话（只用桌面版）读 Claude 桌面版的加密令牌缓存（Windows，DPAPI 解密，只读、不上传）。令牌过期时打开一下 Claude 桌面版或 Claude Code 即可续期。诊断：`node agent.mjs claude` |
 | Antigravity 5 小时 / 每周额度和重置倒计时 | 本机 Antigravity 语言服务 | **非官方接口**，Antigravity 更新后可能失效。需要 Antigravity 开着、后台采集在运行。有多组模型时显示用得最多的那组 |
 | Claude token 用量 | 本地会话记录 `~/.claude/projects/**/*.jsonl` | 只统计 Claude Code |
 | Antigravity token 用量 | `~/.gemini/antigravity/brain/*/.system_generated/logs/transcript.jsonl` | 只统计 Antigravity 桌面端 |
+| Codex 额度、token 用量和任务 | [Tengen](https://github.com/SoTAIce/tengen) 的「手机看板」 | 采集器不读 Codex。没有收到过数据时不显示 Codex 卡片，见下面「和 Tengen 一起用」 |
 | 会话进度、对话详情 | Claude Code / Antigravity 的 hooks | 运行中、需要你确认、已完成…… |
 
 拿不到官方额度时，可以在看板「设置」里填一个参考值来估算。
@@ -112,11 +113,21 @@ node ~/ai-dashboard/agent.mjs doctor
 - 状态栏每 60 秒刷新一次，所以 Claude 闲着时额度和倒计时也会更新。你原来如果有自定义状态栏，setup 会把它接上：显示内容不变，同时读取额度。
 - 后台采集每分钟统计一次用量、读一次 Antigravity 额度、补发积压的事件。取消开机自启：`node agent.mjs autostart --remove`。
 
+### 和 Tengen 一起用
+
+[Tengen](https://github.com/SoTAIce/tengen) 可以把它里面的对话直接推送到这个看板（「额度与账号」→「手机看板」），Codex 的数据也只有它会送来。采集器还在运行时，在那里勾选「采集脚本也在这台电脑上运行」，两边就这样分工：
+
+- **Tengen 里的对话**由 Tengen 上报，一个任务一张卡片，帮手的事也在上面。hooks 会自动跳过这些对话，不会出现两张卡片、响两次。
+- **其他对话**，以及 **Claude 和 Antigravity 的额度、用量**，仍由采集器上报。
+- **Codex 的额度和用量**由 Tengen 上报，用量只包括 Tengen 里的对话。关掉 Tengen 后，Codex 卡片会变灰，一周后不再显示。
+
+更新顺序：先更新服务器（`server/` 和 `web/`），再把电脑上的 `agent.mjs` 换成新的并重启后台采集，最后在 Tengen 里开启推送。
+
 ### 额度读取出错时
 
 Claude 令牌过期、本地代理没开、`agy` 找不到或没登录、接口格式变了，这些错误除了写进 `~/.ai-dashboard/agent.log`，还会连同「最后一次读成功的时间」一起上报。看板上对应的额度卡片会写明怎么修（例如「读取失败：令牌已过期，打开一下 Claude 桌面版或 Claude Code 让它续期」）和「数字停在 x 分钟前」，顶部横幅也会提示。修好后下一次读取成功，提示自动消失。
 
-即使没有报错，某张卡片的额度超过 15 分钟没更新，也会单独变灰并提示，不用等整台电脑掉线。
+即使没有报错，某张卡片的额度超过 25 分钟没更新，也会单独变灰并提示，不用等整台电脑掉线。
 
 ### Antigravity 读不到额度时
 
