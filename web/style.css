@@ -456,6 +456,18 @@ html.stale .ov-provider, html.stale .us-card { filter: grayscale(.75); opacity: 
 .pair-qr { width: min(220px, 70vw); padding: 0; border-radius: 10px; overflow: hidden; }
 .pair-qr svg { display: block; width: 100%; height: auto; }
 
+/* Tengen 的团队：帮手头像、名字、状态点 */
+.team { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; min-width: 0; }
+.crew { display: flex; flex-wrap: wrap; gap: 6px; }
+.tm { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 3px 9px 3px 3px; border-radius: 99px; font-size: .78em; background: color-mix(in oklab, var(--c) 13%, transparent); }
+.tm img { width: 20px; height: 20px; border-radius: 50%; object-fit: cover; flex: none; }
+.tm-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tm i { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); flex: none; }
+.tm.working i { background: var(--gemini); } .tm.done i { background: var(--good); } .tm.needs_you i { background: var(--warning); } .tm.error i { background: var(--critical); }
+.tm.done, .tm.stopped, .tm.idle { color: var(--muted); }
+.team-facts { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: .78em; color: var(--muted); font-variant-numeric: tabular-nums; }
+.team-facts b { color: var(--text); font-weight: 600; } .team-facts .ok { color: var(--good); } .team-facts .bad { color: var(--critical); }
+
 /* 待验收：「已看过」按钮 */
 .session .review-ok { margin-top: 6px; padding: .3em .9em; font-size: .8em; align-self: flex-start; }
 .ov-more { padding: 2px 4px; }

@@ -27,6 +27,16 @@ test('Codex 的额度和任务', async t => {
   const s = await (await fetch(base + '/api/state', { headers: { Authorization: 'Bearer view' } })).json();
   assert.equal(s.limits.codex.rate_limits.five_hour.used_percentage, 83);
   assert.ok(s.limits.codex.receivedAt);
+  // 团队信息：只收认得的字段；TeamUpdate 不改状态，也不会凭空多出一张卡片
+  const team = { lead: true, total: 2, tokens: 5000, secret: 'x', helpers: [{ agent: 'claude', name: '写页面'.repeat(40), state: 'working', since: now - 1000, path: '/home/me' }, { agent: 'someone', state: 'working' }, { agent: 'gemini', state: '<b>' }] };
+  await send('/api/batch', { sentAt: now + 5, items: [{ kind: 'event', source: 'codex', event: 'TeamUpdate', session_id: 'c1', ts: now + 2, tengen: team }, { kind: 'event', source: 'codex', event: 'TeamUpdate', session_id: 'nobody', ts: now + 2, tengen: team }] });
+  const after = await (await fetch(base + '/api/state', { headers: { Authorization: 'Bearer view' } })).json();
+  const c1 = after.sessions['codex:c1'];
+  assert.deepEqual(Object.keys(after.sessions), ['codex:c1']);
+  assert.deepEqual([c1.status, c1.attentionSince, c1.note], ['attention', s.sessions['codex:c1'].attentionSince, s.sessions['codex:c1'].note]);
+  assert.deepEqual(Object.keys(c1.tengen).sort(), ['applied', 'ask', 'helpers', 'lead', 'tokens', 'total']);
+  assert.deepEqual(c1.tengen.helpers.map(h => [h.agent, h.state, h.name?.length]), [['claude', 'working', 40], ['gemini', 'idle', undefined]]);
+  assert.ok(!JSON.stringify(c1).includes('/home/me'));
   assert.deepEqual([s.sessions['codex:c1'].status, s.sessions['codex:c1'].project, s.sessions['codex:c1'].note], ['attention', 'shop', '等待你批准：运行 npm test']);
   for (const dir of ['avatars', 'themes/cyber', 'themes/farm']) for (const who of ['claude', 'agy', 'codex']) { // 每套主题三个形象都要有
     const img = await fetch(`${base}/${dir}/${who}.png`);

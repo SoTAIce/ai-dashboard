@@ -85,6 +85,27 @@ function notificationNeedsYou(e) {
   return !/waiting for your input/i.test(String(e.message || ''));
 }
 
+// Tengen 的对话多带一份团队信息：几个帮手、各在做什么、检查和采用的结果。
+// 只取认得的字段，长度和数量都有上限；shift 把电脑时间换算成服务器时间。
+const TEAM_AGENTS = new Set(['claude', 'gemini', 'codex']);
+const TEAM_STATES = new Set(['working', 'waiting', 'needs_you', 'done', 'error', 'stopped', 'idle']);
+const TEAM_CHECKS = new Set(['running', 'passed', 'failed']);
+function tengenInfo(v, shift) {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined;
+  const count = (n, max) => (Number.isFinite(n) && n > 0 ? Math.min(Math.floor(n), max) : 0);
+  return {
+    lead: v.lead === true,
+    total: count(v.total, 16),
+    ask: count(v.ask, 16),
+    helpers: (Array.isArray(v.helpers) ? v.helpers : []).slice(0, 16)
+      .filter(h => h && TEAM_AGENTS.has(h.agent))
+      .map(h => ({ name: str(h.name, 40), agent: h.agent, state: TEAM_STATES.has(h.state) ? h.state : 'idle', since: count(h.since, 8e15) ? count(h.since, 8e15) + shift : undefined })),
+    check: TEAM_CHECKS.has(v.check) ? v.check : undefined,
+    applied: v.applied === true,
+    tokens: count(v.tokens, 1e13),
+  };
+}
+
 // 判断事件先后：同一台电脑发来的事件，直接比电脑上产生的原始时间（srcTs，同一个时钟，不会乱序）。
 // 不能用换算到服务器时钟后的时间比：换算用的「服务器收到时间 - 电脑发出时间」里混着这一批的网络耗时，
 // 新建 HTTPS 连接的一批慢、复用连接的一批快，相差几百毫秒就会把紧跟在后面的事件（比如权限请求）误判成旧事件丢掉。
@@ -98,6 +119,12 @@ function applyEvent(e) {
   const s = state.sessions[key] || {
     key, source, id: sid, startedAt: now, events: 0,
   };
+  const srcTime = Number(e.srcTs) > 0 ? Number(e.srcTs) : 0;
+  const team = tengenInfo(e.tengen, srcTime && Number(e.ts) > 0 ? Number(e.ts) - srcTime : 0);
+  if (event === 'TeamUpdate') { // 只更新团队信息，不影响状态、计时和提醒
+    if (state.sessions[key] && team && !(srcTime && s.lastSrcTs && srcTime < s.lastSrcTs)) { s.tengen = team; if (srcTime) s.lastSrcTs = srcTime; }
+    return;
+  }
   s.device = str(e.device, 60) || s.device;
   s.cwd = str(e.cwd, 300) || s.cwd;
   s.project = s.cwd ? s.cwd.split(/[\\/]/).filter(Boolean).pop() : s.project;
@@ -110,6 +137,7 @@ function applyEvent(e) {
   const stale = sameClock ? srcTs < s.lastSrcTs : now < (s.updatedAt || 0);
   if (!stale) {
     if (srcTs) { s.lastSrcTs = srcTs; s.lastSrcDevice = device; }
+    if (team) s.tengen = team;
     now = Math.max(now, s.updatedAt || 0); // 显示用的时间不倒退
     s.lastEvent = event;
     s.updatedAt = now;

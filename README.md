@@ -119,6 +119,7 @@ node ~/ai-dashboard/agent.mjs doctor
 [Tengen](https://github.com/SoTAIce/tengen) 可以把它里面的对话直接推送到这个看板（「额度与账号」→「手机看板」），Codex 的数据也只有它会送来。采集器还在运行时，在那里勾选「采集脚本也在这台电脑上运行」，两边就这样分工：
 
 - **Tengen 里的对话**由 Tengen 上报，一个任务一张卡片，帮手的事也在上面。hooks 会自动跳过这些对话，不会出现两张卡片、响两次。
+- **团队信息**：任务卡片上还会显示几个帮手各在做什么、完成了几个、检查有没有通过、是否已采用、一共用了多少 token。帮手的名字只在 Tengen 选「摘要」或「完整」时上传。
 - **其他对话**，以及 **Claude 和 Antigravity 的额度、用量**，仍由采集器上报。
 - **Codex 的额度和用量**由 Tengen 上报，用量只包括 Tengen 里的对话。关掉 Tengen 后，Codex 卡片会变灰，一周后不再显示。
 

@@ -464,6 +464,21 @@ const EVENT_LABEL = {
   BeforeAgent: '收到新指令', AfterAgent: '本轮完成', BeforeTool: '调用工具', AfterTool: '工具完成',
   PreInvocation: '思考中', PostInvocation: '处理完成',
 };
+// ===== Tengen 的对话：团队、检查和采用 =====
+const TEAM_STATE = { working: '工作中', waiting: '等待中', needs_you: '等你处理', done: '已完成', error: '出错', stopped: '已停止', idle: '未开始' };
+function teamHtml(s) {
+  const g = s.tengen;
+  if (!g) return '';
+  const done = g.helpers.filter(h => h.state === 'done').length;
+  const crew = g.helpers.map(h => `<span class="tm ${esc(h.state)}" style="--c:${srcColor(h.agent)}" title="${esc(NAMES[h.agent])}：${TEAM_STATE[h.state] || ''}"><img src="${avatarFor(h.agent)}" alt=""><span class="tm-name">${esc(h.name || NAMES[h.agent])}</span><i></i></span>`).join('');
+  const facts = [
+    g.total ? `<span>帮手 <b>${done}/${g.total}</b> 完成</span>` : '',
+    g.check === 'running' ? '<span>正在检查…</span>' : g.check === 'passed' ? '<span class="ok">✓ 检查通过</span>' : g.check === 'failed' ? '<span class="bad">✗ 检查没通过</span>' : '',
+    g.applied ? '<span class="ok">已采用</span>' : '',
+    g.tokens ? `<span>${fmt(g.tokens)} tokens</span>` : '',
+  ].filter(Boolean).join('');
+  return crew || facts ? `<div class="team">${crew ? `<div class="crew">${crew}</div>` : ''}${facts ? `<div class="team-facts">${facts}</div>` : ''}</div>` : '';
+}
 const srcColor = s => `var(--${NAMES[s] ? s : 'claude'})`;
 
 function sortedSessions() {
@@ -570,6 +585,7 @@ function renderSessions() {
       </div>
       ${s.prompt ? `<div class="prompt">「${esc(s.prompt)}」</div>` : ''}
       ${bodyBox}
+      ${teamHtml(s)}
       ${ctx}
       <div class="meta"><span>${esc(NAMES[s.source] || '')}${s.model ? ' · ' + esc(s.model) : ''}</span><span class="hint">点击查看对话与思考 ›</span></div>
     </div>`;
