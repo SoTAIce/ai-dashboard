@@ -28,6 +28,7 @@ const QUEUE = path.join(DATA_DIR, 'queue.jsonl');
 const SENDING = path.join(DATA_DIR, 'sending.jsonl');
 const LOCK = path.join(DATA_DIR, 'flush.lock');
 const LAST_SL = path.join(DATA_DIR, 'last-statusline.json');
+const CLAUDE_STATE_FILE = path.join(DATA_DIR, 'claude-limits-state.json');
 const LOG = path.join(DATA_DIR, 'agent.log');
 const BEAT = path.join(DATA_DIR, 'watch.heartbeat');
 const KEEP_MS = 8 * 24 * 3600 * 1000;
@@ -40,6 +41,7 @@ function loadConfig() {
     chainStatusline: cfg.chainStatusline || '',
     antigravity: cfg.antigravity || {},
     claudeProxy: cfg.claudeProxy || '',
+    claudeLimitsIntervalMin: Number(cfg.claudeLimitsIntervalMin) || 0,
     server: (process.env.AID_SERVER || cfg.server || '').replace(/\/+$/, ''),
     token: process.env.AID_TOKEN || cfg.token || '',
     device: process.env.AID_DEVICE || cfg.device || os.hostname(),
@@ -484,12 +486,35 @@ async function collectAntigravity() {
   return r;
 }
 
-// ---------- Claude 额度（官方 OAuth 用量接口，后台每分钟读一次，不用等会话） ----------
+// ---------- Claude 额度（官方 OAuth 用量接口，仅 watch 模式低频轮询，遇 429 自动退避） ----------
 // 令牌先找 Claude Code 命令行登录的 ~/.claude/.credentials.json；没有的话（只用桌面版的电脑）
 // 再读 Claude 桌面版自己的加密令牌缓存：config.json 里的 oauth:tokenCacheV2 用 AES-256-GCM 加密，
 // 密钥在同目录 Local State 里、外面再包一层 Windows DPAPI。全程只读，令牌不落盘、不上传。
 const CLAUDE_USAGE_URL = 'https://api.anthropic.com/api/oauth/usage';
+const CLAUDE_LIMITS_INTERVAL_MS = Math.max(5, CFG.claudeLimitsIntervalMin || 10) * 60 * 1000;
+const CLAUDE_BACKOFF_BASE_MS = 10 * 60 * 1000;
+const CLAUDE_BACKOFF_MAX_MS = 60 * 60 * 1000;
 const desktopKeys = new Map(); // Local State 路径 -> 解开的 AES 密钥（只放内存）
+
+function readClaudeState() {
+  return parse(fs.existsSync(CLAUDE_STATE_FILE) ? fs.readFileSync(CLAUDE_STATE_FILE, 'utf8') : '{}') || {};
+}
+function writeClaudeState(patch) {
+  const next = { ...readClaudeState(), ...patch };
+  try { fs.writeFileSync(CLAUDE_STATE_FILE, JSON.stringify(next)); } catch { }
+  return next;
+}
+function statuslineFreshWithin(ms) {
+  const sl = parse(fs.existsSync(LAST_SL) ? fs.readFileSync(LAST_SL, 'utf8') : '{}');
+  return !!(sl?.rate_limits && Object.keys(sl.rate_limits).length && sl.rate_limits_at && Date.now() - sl.rate_limits_at < ms);
+}
+function parseRetryAfterMs(val) {
+  if (!val) return 0;
+  const s = String(val).trim();
+  if (/^\d+$/.test(s)) return Number(s) * 1000;
+  const ts = Date.parse(s);
+  return Number.isFinite(ts) ? Math.max(0, ts - Date.now()) : 0;
+}
 
 function claudeCliToken() {
   const file = path.join(CFG.claudeDir, '.credentials.json');
@@ -635,7 +660,7 @@ function httpsGetViaProxy(urlStr, headers, proxyUrl, timeoutMs = 15000) {
       }, resp => {
         const chunks = [];
         resp.on('data', c => chunks.push(c));
-        resp.on('end', () => finish(null, { status: resp.statusCode || 0, body: Buffer.concat(chunks).toString('utf8') }));
+        resp.on('end', () => finish(null, { status: resp.statusCode || 0, headers: resp.headers || {}, body: Buffer.concat(chunks).toString('utf8') }));
         resp.on('error', err => finish(err));
       });
       req.on('error', err => finish(new SourceError('network', '连不上 Anthropic 用量接口，检查一下代理线路', err.message)));
@@ -664,7 +689,18 @@ async function fetchClaudeLimits(debug) {
       'anthropic-beta': 'oauth-2025-04-20',
     }, proxyUrl, 15000);
     if (res.status === 401 || res.status === 403) { last = `${t.from} 的令牌被拒绝（${res.status}）`; continue; }
-    if (res.status === 429) throw new SourceError('rate_limited', '用量接口限流（429），稍后自动重试');
+    if (res.status === 429) {
+      const retryAfterHeader = res.headers?.['retry-after'];
+      if (debug) console.log(`HTTP 429，Retry-After: ${retryAfterHeader || '无'}\n${res.body.slice(0, 300)}`);
+      const retryAfterMs = parseRetryAfterMs(retryAfterHeader);
+      const prev = readClaudeState();
+      const streak = (Number(prev.streak) || 0) + 1;
+      const expMs = Math.min(CLAUDE_BACKOFF_MAX_MS, CLAUDE_BACKOFF_BASE_MS * (2 ** (streak - 1)));
+      const waitMs = Math.min(6 * 3600 * 1000, Math.max(retryAfterMs, expMs));
+      const waitMin = Math.max(1, Math.ceil(waitMs / 60_000));
+      writeClaudeState({ lastAttemptAt: Date.now(), nextAllowedAt: Date.now() + waitMs, streak });
+      throw new SourceError('rate_limited', `用量接口限流（429），将冷却 ${waitMin} 分钟后自动重试`);
+    }
     if (res.status < 200 || res.status >= 300) throw new SourceError('http', `用量接口返回 ${res.status}，稍后自动重试`);
     const json = parse(res.body);
     if (debug) console.log('用量接口原始返回：\n' + JSON.stringify(json, null, 2));
@@ -675,6 +711,7 @@ async function fetchClaudeLimits(debug) {
     if (conv(json.five_hour)) rl.five_hour = conv(json.five_hour);
     if (conv(json.seven_day)) rl.seven_day = conv(json.seven_day);
     if (!Object.keys(rl).length) throw new SourceError('bad_response', '用量接口没返回 5h / 7d 额度，运行 node agent.mjs claude 查看');
+    writeClaudeState({ lastAttemptAt: Date.now(), lastOkAt: Date.now(), nextAllowedAt: 0, streak: 0 });
     return { rate_limits: rl, from: t.from };
   }
   throw new SourceError('token_rejected', '令牌被拒绝，重新登录一下 Claude 桌面版或 Claude Code', last);
@@ -850,26 +887,49 @@ async function collectUsage() {
   return { claude, agy, results };
 }
 
-// 后台采集：补发积压事件 + 统计用量 + 读 Antigravity 额度。watch 模式每分钟一次，Claude 接口降频为每 5 分钟一次
-const CLAUDE_LIMITS_INTERVAL_MS = 5 * 60 * 1000;
+// 后台采集：补发积压事件 + 统计用量 + 读 Antigravity 额度。
+// 仅 watch 模式才轮询 Claude 官方 OAuth 额度接口（默认每 10 分钟一次，跨进程持久化节流 + 429 指数退避）；
+// hook 触发的短命 `agent.mjs usage` 绝不打 Anthropic 接口，避免高频触发 429 或在未启动 start-watch 时外联。
 async function runUsage(watch, quiet) {
-  let lastClaudeOk = false;
   const once = async () => {
     await flush().catch(() => {});
     const u = await collectUsage().catch(err => ({ results: [err.message] }));
-    let clLabel = lastClaudeOk ? '✓(缓存)' : '未读到';
-    // 额度接口有频率限制：不管是后台采集还是 hook 临时拉起的进程，都按同一个间隔读（跨进程的时间戳文件）
-    if (!throttled('claude-limits', CLAUDE_LIMITS_INTERVAL_MS)) {
-      const cl = await collectClaudeLimits();
-      lastClaudeOk = !!cl;
-      clLabel = cl ? '✓' : '未读到';
+    let clLabel = '';
+    if (watch) {
+      const now = Date.now();
+      const st = readClaudeState();
+      if (statuslineFreshWithin(5 * 60 * 1000)) {
+        clLabel = '✓(状态栏)';
+      } else if (st.nextAllowedAt && now < st.nextAllowedAt) {
+        const leftMin = Math.max(1, Math.ceil((st.nextAllowedAt - now) / 60_000));
+        clLabel = `冷却中(剩${leftMin}分)`;
+      } else if ((st.lastAttemptAt && now - st.lastAttemptAt < CLAUDE_LIMITS_INTERVAL_MS) || throttled('claude-limits', 30_000)) {
+        clLabel = st.lastOkAt && !st.streak ? '✓(缓存)' : '等待重试';
+      } else {
+        writeClaudeState({ lastAttemptAt: now });
+        const cl = await collectClaudeLimits();
+        if (cl) {
+          clLabel = '✓';
+        } else {
+          const after = readClaudeState();
+          if (after.nextAllowedAt && Date.now() < after.nextAllowedAt) {
+            const leftMin = Math.max(1, Math.ceil((after.nextAllowedAt - Date.now()) / 60_000));
+            clLabel = `限流429(冷却${leftMin}分)`;
+          } else {
+            clLabel = '未读到';
+          }
+        }
+      }
     }
     let agLabel = '跳过（未到间隔）';
     if (!throttled('agy-limits', 55_000)) {
       const ag = await collectAntigravity();
       agLabel = ag ? `✓ ${ag.items.length} 项` : '未读到';
     }
-    const line = `用量 ${u.results.join('，')}；Claude 额度 ${clLabel}；Antigravity 额度 ${agLabel}`;
+    const parts = [`用量 ${u.results.join('，')}`];
+    if (watch) parts.push(`Claude 额度 ${clLabel}`);
+    parts.push(`Antigravity 额度 ${agLabel}`);
+    const line = parts.join('；');
     if (watch) try { fs.writeFileSync(BEAT, line); } catch { }
     if (!quiet && (process.stdout.isTTY || watch)) console.log(`[${new Date().toLocaleTimeString()}] ${line}`);
   };
@@ -1003,11 +1063,17 @@ async function runDoctor() {
   isOurs(cs.statusLine) ? ok(`状态栏已接入（每 ${cs.statusLine.refreshInterval || '?'} 秒刷新）${CFG.chainStatusline ? '，并接上了你原来的状态栏' : ''}`)
     : bad('状态栏没有接入，拿不到官方 5h / 7d 额度：请运行 setup');
 
-  console.log('\n[4] Claude 额度（官方用量接口，后台每分钟读一次）');
-  try {
-    const r = await fetchClaudeLimits(false);
-    for (const [k, v] of Object.entries(r.rate_limits)) ok(`${k}: 已用 ${v.used_percentage}%，${v.resets_at ? new Date(v.resets_at * 1000).toLocaleString() + ' 重置' : ''}（令牌来自${r.from}）`);
-  } catch (err) { bad(`${err.message}；运行 node agent.mjs claude 看详细过程`); }
+  console.log(`\n[4] Claude 额度（官方用量接口，仅 watch 模式每 ${Math.round(CLAUDE_LIMITS_INTERVAL_MS / 60_000)} 分钟读一次）`);
+  const clState = readClaudeState();
+  if (clState.nextAllowedAt && Date.now() < clState.nextAllowedAt) {
+    const leftMin = Math.max(1, Math.ceil((clState.nextAllowedAt - Date.now()) / 60_000));
+    info(`限流冷却中（剩 ${leftMin} 分钟），跳过本次请求以免继续触发 429；强制测试可运行 node agent.mjs claude`);
+  } else {
+    try {
+      const r = await fetchClaudeLimits(false);
+      for (const [k, v] of Object.entries(r.rate_limits)) ok(`${k}: 已用 ${v.used_percentage}%，${v.resets_at ? new Date(v.resets_at * 1000).toLocaleString() + ' 重置' : ''}（令牌来自${r.from}）`);
+    } catch (err) { bad(`${err.message}；运行 node agent.mjs claude 看详细过程`); }
+  }
 
   console.log('\n[4b] Claude 额度（来自状态栏，备用）');
   if (!fs.existsSync(LAST_SL)) bad('状态栏还没运行过：重启 Claude Code 并发一条消息');
