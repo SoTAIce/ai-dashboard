@@ -28,5 +28,8 @@ test('Codex 的额度和任务', async t => {
   assert.equal(s.limits.codex.rate_limits.five_hour.used_percentage, 83);
   assert.ok(s.limits.codex.receivedAt);
   assert.deepEqual([s.sessions['codex:c1'].status, s.sessions['codex:c1'].project, s.sessions['codex:c1'].note], ['attention', 'shop', '等待你批准：运行 npm test']);
-  assert.equal((await fetch(base + '/avatars/codex.svg')).headers.get('content-type'), 'image/svg+xml');
+  for (const dir of ['avatars', 'themes/cyber', 'themes/farm']) for (const who of ['claude', 'agy', 'codex']) { // 每套主题三个形象都要有
+    const img = await fetch(`${base}/${dir}/${who}.png`);
+    assert.deepEqual([img.status, img.headers.get('content-type')], [200, 'image/png'], `${dir}/${who}`);
+  }
 });

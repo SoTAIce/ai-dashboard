@@ -167,9 +167,8 @@ function hasSource(source) {
 }
 const vh = () => window.innerHeight;
 function avatarFor(source) {
-  if (source === 'codex') return 'avatars/codex.svg?v=1';
   const fx = THEMES[settings.theme]?.fx || '';
-  const name = source === 'claude' ? 'claude' : 'agy';
+  const name = { claude: 'claude', codex: 'codex' }[source] || 'agy';
   if (fx === 'farm') return `themes/farm/${name}.png?v=2`;
   if (fx === 'cyber') return `themes/cyber/${name}.png?v=2`;
   return `avatars/${name}.png?v=2`;
