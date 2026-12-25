@@ -59,6 +59,15 @@ footer p { flex: 1; font-size: 13.5px; }
 .mid { flex: 1; min-height: 0; display: grid; place-items: center; text-align: center; padding: 12px 20px; }
 .mid > div { max-width: 540px; display: flex; flex-direction: column; align-items: center; gap: 14px; } .mid h2 { font-size: 20px; } .mid p { font-size: 14.5px; text-wrap: balance; }
 .code { font: 700 54px/1.1 var(--mono); letter-spacing: .12em; padding-left: .12em; font-variant-numeric: tabular-nums; }
+.never { color: var(--bad); }
+.tags { display: flex; flex-wrap: wrap; gap: 7px; margin-top: auto; } .tags .tag { margin: 0; }
+button.pick { height: auto; min-height: 66px; text-align: left; white-space: normal; line-height: 1.45; background: var(--in); color: var(--text); border: 2px solid var(--border); font-weight: 400; padding: 11px 15px; overflow-wrap: anywhere; }
+button.pick b { display: block; font-size: 15px; } button.pick span { font-size: 12.5px; color: var(--muted); } button.pick[aria-checked=true] { border-color: var(--live); }
+footer input { flex: 1; min-width: 0; height: 46px; padding: 0 14px; border: 1px solid var(--border); border-radius: var(--rb); background: var(--card); color: var(--text); font: inherit; font-size: 15px; outline: 0; user-select: text; -webkit-user-select: text; } footer input:focus { border-color: var(--live); } footer input::placeholder { color: var(--muted); opacity: 1; }
+button.hold { position: relative; overflow: hidden; width: 230px; touch-action: none; } button.hold i { position: absolute; inset: 0 auto 0 0; width: 0; background: rgba(0,0,0,.3); } button.hold span { position: relative; }
+footer .busy { display: flex; align-items: center; justify-content: center; gap: 11px; font-size: 15px; } footer .busy .spin { width: 18px; height: 18px; border-width: 2px; } footer .told { font-size: 15px; font-weight: 600; } footer .told.ok::before { content: "✓ "; color: var(--good); }
+header .stop { height: 32px; padding: 0 13px; font-size: 13px; margin-left: 12px; } header .stop.sure { background: var(--bad); color: #fff; border-color: transparent; } [data-theme=cyber] header .stop.sure { color: #0b0b12; }
+[data-theme=farm] footer button:disabled { opacity: 1; background: #cdbb8d; color: #6b553a; } [data-theme=farm] footer .told.ok::before { color: #b6f27c; }
 .row { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
 .spin { width: 26px; height: 26px; border: 3px solid var(--border); border-top-color: var(--live); border-radius: 50%; animation: spin .9s linear infinite; } @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spin { animation-duration: 3s; } }
@@ -70,10 +79,11 @@ footer p { flex: 1; font-size: 13.5px; }
   <button class="icon" id="back" aria-label="返回看板"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
   <h1 id="title"></h1><span class="proj" id="proj"></span>
   <span class="steps" id="steps" hidden><button class="icon" id="prev" aria-label="上一件"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><span id="count"></span><button class="icon" id="next" aria-label="下一件"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button></span>
+  <button class="ghost stop" id="stop" hidden></button>
   <span class="state" id="state" hidden><i class="dot" id="dot"></i><span id="online"></span></span>
 </header>
 <main id="main"></main>
-<footer id="foot" class="sky" hidden><p id="note"></p><button id="done">返回看板</button></footer>
+<footer id="foot" class="sky" hidden></footer>
 <script>
 'use strict';
 const $ = id => document.getElementById(id);
@@ -81,13 +91,16 @@ const $ = id => document.getElementById(id);
 const h = (tag, props, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.flat().filter(x => x != null && x !== '')); return e; };
 const call = (t, more) => window.AidRemote && AidRemote.call(JSON.stringify({ t, ...more }));
 const NAMES = { claude: 'Claude', codex: 'Codex', gemini: 'Antigravity' };
-let theme = 'night', card = '', at = '', state = null, drawn = '';
+let theme = 'night', card = '', at = '', state = null, drawn = '', footed = '', now = null, held = null, asked = false, sure = 0;
+const can = (x, what) => !!state?.acts && !!state.online && (x.can || []).includes(what);
 
 const avatar = (agent, size) => h('img', { className: 'av', alt: '', width: size, height: size, src: `remote/${['cyber', 'farm'].includes(theme) ? theme : 'night'}-${NAMES[agent] ? agent : 'claude'}.webp` });
 const what = x => ({
   command: ['要你批准', '想运行一条命令', '完整命令'], file: ['要你批准', '想改 1 个文件', '改动'], tool: ['要你批准', '在等你批准', '命令行上显示的内容'],
   question: ['有个问题', '', ''], plan: [x.more ? '想加帮手' : '分工等你确认', '', ''], other: ['等你处理', '在等你处理', '说明'],
 }[x.kind] || ['等你处理', '在等你处理', '说明']);
+const NEVER = { delete: '会删除文件', outside: '动到项目以外', system: '会改系统或工具的设置', secret: '涉及密码或密钥', history: '会改写 Git 历史', publish: '会上传或发布', code: '会运行刚下载的东西', unsure: '认不准它想做什么', cut: '没有显示完整' };
+const WARN = { install: '会安装软件', network: '会联网', serve: '会打开本机端口' };
 const why = x => x.judge === 'risk' ? '这条命令可能有风险，负责人没有替你决定。' : x.judge === 'late' ? '负责人没有及时决定，所以来问你。' : x.judge ? '负责人说：' + x.judge : '';
 
 function person(x) {
@@ -97,15 +110,31 @@ function person(x) {
 function lines(text, diff) {
   return text.split('\n').map(l => h('p', { className: !diff ? '' : /^\s*\d*\s*\+/.test(l) ? 'add' : /^\s*\d*\s*-(?!-{3})/.test(l) ? 'del' : '' }, l));
 }
+// 选了哪些、写了什么，按每件事分别记着；别的内容变了也不会丢
+const drafts = new Map();
+const draft = x => { if (!drafts.has(x.id)) { if (drafts.size > 30) drafts.clear(); drafts.set(x.id, { on: new Set(), text: '' }); } return drafts.get(x.id); };
+function pick(x, o, i) {
+  const d = draft(x), b = h('button', { className: 'pick', onclick: () => {
+    if (d.on.has(i)) d.on.delete(i); else { if (!x.multi) { d.on.clear(); d.text = ''; const f = $('foot').querySelector('input'); if (f) f.value = ''; } d.on.add(i); }
+    marks();
+  } }, h('b', {}, o.label), h('span', {}, o.more || ''));
+  b.setAttribute('role', x.multi ? 'checkbox' : 'radio'); b.dataset.i = i; b.setAttribute('aria-checked', d.on.has(i)); b.disabled = !can(x, 'answer');
+  return b;
+}
+function marks() {
+  const x = now; if (!x) return; const d = draft(x);
+  document.querySelectorAll('.pick').forEach(b => b.setAttribute('aria-checked', d.on.has(+b.dataset.i)));
+  const b = $('send'); if (b) b.disabled = x.kind === 'question' ? !d.on.size && !d.text.trim() : !d.text.trim() && !x.more;
+}
 function item(x) {
   const [, title, label] = what(x);
   if (x.kind === 'plan') return h('section', { className: 'card one scroll' }, h('p', { className: 'lead' }, x.text),
     h('div', { className: 'grid' }, (x.parts || []).map(p => h('div', { className: 'cell' }, avatar(p.agent, 44), h('div', {}, h('b', {}, p.name), h('span', {}, [NAMES[p.agent], p.model].filter(Boolean).join(' · ')), p.what ? h('p', {}, p.what) : '')))));
-  if (x.kind === 'question') return h('section', { className: 'card one scroll' }, person(x), h('h2', {}, x.text),
-    h('div', { className: 'grid' }, (x.options || []).filter(o => !o.write).map(o => h('div', { className: 'cell' }, h('div', {}, h('b', {}, o.label), h('span', {}, o.more || ''))))),
+  if (x.kind === 'question') return h('section', { className: 'card one scroll' }, person(x), h('h2', {}, x.text.replace(/^[ \t]+/gm, '')),
+    h('div', { className: 'grid', role: x.multi ? 'group' : 'radiogroup' }, (x.options || []).map((o, i) => o.write ? '' : pick(x, o, i))),
     x.multi ? h('p', { className: 'dim' }, '可以选多个。') : '');
   return h('div', { className: 'two' },
-    h('section', { className: 'card about scroll' }, person(x), h('h2', {}, title), x.why ? h('p', {}, x.why) : '', why(x) ? h('p', {}, why(x)) : '', x.judge === 'risk' ? h('span', { className: 'tag' }, '可能有风险') : ''),
+    h('section', { className: 'card about scroll' }, person(x), h('h2', {}, title), x.why ? h('p', {}, x.why) : '', why(x) ? h('p', {}, why(x)) : '', h('div', { className: 'tags' }, NEVER[x.never] ? h('span', { className: 'tag never' }, NEVER[x.never]) : '', (x.warn || []).filter(w => WARN[w]).map(w => h('span', { className: 'tag' }, WARN[w])))),
     h('section', { className: 'card body' }, h('div', { className: 'bar' }, h('span', {}, x.file || label), h('span', { className: x.cut ? 'cut' : '' }, x.cut ? '没有显示完整' : '已显示完整')),
       h('div', { className: 'text scroll' }, x.text ? lines(x.text, x.kind === 'file') : h('p', {}, '内容太长或读不出来，请回电脑上看。'))));
 }
@@ -124,24 +153,29 @@ const FAILED = {
 function draw() {
   const s = state; if (!s) return;
   const list = s.view === 'list' ? s.items || [] : [];
-  let i = list.findIndex(x => x.id === at);
-  if (i < 0) { i = card ? list.findIndex(x => x.card === card) : 0; if (i < 0) i = 0; }
-  const x = list[i]; at = x ? x.id : ''; if (x) card = x.card;
+  // 刚回应过的那件会从清单里消失，但要留在画面上，直到你看到结果
+  // asked：点了但 App 还没把它报回来，这时收到的别的更新不能把它冲掉
+  if (s.act) asked = false;
+  if (s.view !== 'list' || !s.act && !asked) held = null;
+  if (held && list.some(x => x.id === held.id)) held = list.find(x => x.id === held.id);
+  let i = list.findIndex(x => x.id === (held ? held.id : at));
+  if (i < 0 && !held) { i = card ? list.findIndex(x => x.card === card) : 0; if (i < 0) i = 0; }
+  const x = held || list[i]; at = x ? x.id : ''; if (x) card = x.card; now = x || null;
   $('title').textContent = s.view === 'pair' ? '配对' : x ? what(x)[0] : '等你处理';
   $('proj').textContent = x ? [x.project, x.talk].filter(Boolean).join(' · ') : '';
-  $('steps').hidden = list.length < 2; $('count').textContent = `${i + 1} / ${list.length}`; $('prev').disabled = i === 0; $('next').disabled = i === list.length - 1;
+  $('steps').hidden = list.length < 2 || !!held; $('count').textContent = `${i + 1} / ${list.length}`; $('prev').disabled = i === 0; $('next').disabled = i === list.length - 1;
   $('state').hidden = s.view !== 'list'; $('dot').className = 'dot' + (s.online ? '' : ' off'); $('online').textContent = s.online ? '电脑在线' : '电脑不在线';
-  $('foot').hidden = !x;
-  $('note').textContent = !s.online ? (PROBLEMS[s.why] || '电脑可能在休眠，或 Tengen 没有打开。') : '这一版只能看，请回电脑上处理。';
+  $('stop').hidden = !x || !s.acts || !s.online || !!s.act; $('stop').textContent = sure ? '确定停止？' : '停止'; $('stop').classList.toggle('sure', !!sure);
+  foot(x, s, list);
   // 正文没变就不重画，免得看到一半跳回顶部
-  const sig = JSON.stringify(x && s.view === 'list' ? [x, theme] : [s, theme]);
+  const sig = JSON.stringify(x && s.view === 'list' ? [x, theme, can(x, 'answer')] : [s, theme]);
   if (sig === drawn) return; drawn = sig;
   const plain = s.plain ? h('p', { className: 'dim sky' }, '这个看板地址没有加密（http://）：查看口令会明文经过网络。命令和对话仍是加密的。') : '';
   let out;
   if (s.view === 'pair') {
     if (s.why) out = middle('没有配对成功', FAILED[s.why] || PROBLEMS[s.why] || '出错了，请重新开始。', buttons(['返回看板', () => call('close')]));
-    else if (s.step === 'ask') out = middle(`和“${s.pc || '这台电脑'}”配对？`, '配对后，可以在这里看到它上面等你处理的命令、改动和分工。' + (s.again ? '之前配对的电脑会被换掉。' : ''), plain, buttons(['取消', () => call('cancel'), true], ['配对', () => call('pair')]));
-    else if (s.step === 'compare') out = middle('', '电脑上也显示这 6 位数字吗？一样的话，在电脑上点“确认”。', h('div', { className: 'code', ariaLabel: s.code.split('').join(' ') }, s.code), h('p', { className: 'dim sky' }, '不一样就在电脑上点“不一样”。'));
+    else if (s.step === 'ask') out = middle(`和“${s.pc || '这台电脑'}”配对？`, '配对后，可以在这里看到并处理它上面等你决定的事。' + (s.again ? '之前配对的电脑会被换掉。' : ''), plain, buttons(['取消', () => call('cancel'), true], ['配对', () => call('pair')]));
+    else if (s.step === 'compare') out = middle('', '电脑上也显示这 6 位数字吗？一样的话，在电脑上点“确认”。', h('div', { className: 'code', ariaLabel: s.code.split('').join(' ') }, s.code), h('p', { className: 'dim sky' }, '不一样就在电脑上点“不一样”。'), s.nolock ? h('p', { className: 'dim sky' }, '这台手机没有设锁屏：配对后只能看、拒绝和停止。想批准，请先设好锁屏再配对。') : '');
     else out = middle('', '正在和电脑联系…', h('div', { className: 'spin' }));
   } else if (s.view === 'none') {
     out = s.why === 'removed' ? middle('已经取消配对', '电脑上移除了这台手机，这里不再显示任何内容。', buttons(['返回看板', () => call('close')]))
@@ -153,11 +187,68 @@ function draw() {
   else out = middle('没有等你处理的事', '有新的会自动显示在这里。', buttons(['返回看板', () => call('close')]));
   $('main').replaceChildren(out);
 }
+
+// ---------- 回应 ----------
+const DID = { allow: '电脑已执行，它接着干活了', deny: '已拒绝，它会换个办法', answer: '已回答，它接着干活了', agree: '电脑已收到，开始工作', return: '已退回，负责人会重新分工', stop: '已经停下' };
+const NOT = {
+  answered: '这件事已经处理过了，没有重复执行。', changed: '内容刚刚变了，没有执行。请看最新的再决定。', computer: '没有执行：这件事只能回电脑上处理。', late: '这次操作过期了，没有执行。请再试一次。',
+  lock: '电脑没有认可这次验证，没有执行。请重新配对。', nolock: '这台手机配对时没有设锁屏，不能批准。设好锁屏后请重新配对。', 'lock-gone': '手机的锁屏改过，验证用的密钥失效了。请重新配对。', cancelled: '没有通过验证，什么都没有发出。',
+  off: '电脑上关掉了手机回应，没有执行。', timeout: '没有收到电脑的回应，不确定有没有执行。', store: '这台手机出了问题，没有发出。', none: '已经取消配对，没有发出。',
+};
+const send = (what, x, more) => { held = x; asked = true; call('act', { do: what, item: x.id, card: x.card, options: [], text: '', ...more }); };
+const seen = () => { held = null; asked = false; footed = ''; call('seen'); };
+
+// 按住 1 秒才算，松手就取消
+function holdButton(text, f) {
+  const bar = h('i'), label = h('span', {}, text), b = h('button', { className: 'hold' }, bar, label); let from = 0, timer = 0;
+  const stop = () => { from = 0; cancelAnimationFrame(timer); bar.style.width = '0'; label.textContent = text; };
+  const tick = () => { if (!from) return; const p = Math.min(1, (performance.now() - from) / 1000); bar.style.width = p * 100 + '%'; if (p < 1) { timer = requestAnimationFrame(tick); return; } stop(); f(); };
+  b.addEventListener('pointerdown', e => { e.preventDefault(); if (b.disabled) return; from = performance.now(); label.textContent = '继续按住…'; try { b.setPointerCapture(e.pointerId); } catch { } tick(); });
+  for (const n of ['pointerup', 'pointercancel', 'lostpointercapture']) b.addEventListener(n, stop);
+  b.addEventListener('pointermove', e => { const r = b.getBoundingClientRect(); if (from && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)) stop(); });
+  b.addEventListener('contextmenu', e => e.preventDefault());
+  return b;
+}
+const field = (x, hint) => h('input', { type: 'text', placeholder: hint, ariaLabel: hint, value: draft(x).text, maxLength: 2000, autocomplete: 'off', oninput: e => { const d = draft(x); d.text = e.target.value; if (x.kind === 'question' && !x.multi && d.text.trim()) d.on.clear(); marks(); } });
+
+function foot(x, s, list) {
+  $('foot').hidden = !x; if (!x) { footed = ''; return; }
+  const a = held && s.act, sig = JSON.stringify([x.id, x.can, x.never, s.online, s.acts, s.lock, s.why, a, list.length > 0, theme]);
+  if (sig === footed) return; footed = sig;
+  const back = ghost => h('button', { className: ghost ? 'ghost' : '', onclick: () => call('close') }, '返回看板'), note = t => h('p', {}, t);
+  let out;
+  if (a && a.state !== 'done') out = [h('p', { className: 'busy', role: 'status' }, h('i', { className: 'spin' }), a.state === 'auth' ? '请验证指纹或锁屏密码…' : '已发送，等电脑确认…')];
+  else if (a) {
+    const more = list.some(y => y.id !== x.id), stays = !a.ok && list.some(y => y.id === x.id);
+    out = [h('p', { className: 'told' + (a.ok ? ' ok' : ''), role: 'status' }, a.ok ? DID[a.do] : a.why === 'failed' ? '电脑上没有成功：' + a.detail : NOT[a.why] || PROBLEMS[a.why] || '没有发出去，请再试一次。'),
+      a.why === 'timeout' ? h('button', { className: 'ghost', onclick: () => call('again') }, '再问一次') : '',
+      stays ? h('button', { onclick: seen }, '知道了') : more ? [back(true), h('button', { onclick: seen }, '看下一件')] : back()];
+  } else if (!s.online) out = [note(PROBLEMS[s.why] || '电脑可能在休眠，或 Tengen 没有打开。'), back()];
+  else if (!s.acts) out = [note('电脑上关掉了手机回应，现在只能看。'), back()];
+  else if (['command', 'file', 'tool'].includes(x.kind)) {
+    const ok = can(x, 'allow') && s.lock;
+    out = [note(x.never === 'cut' ? '内容没有显示完整，要允许请回电脑上看。' : NEVER[x.never] ? '这一类只能回电脑上允许。' : can(x, 'allow') && !s.lock ? NOT.nolock : '只允许这一次，下次还会问你。'),
+      can(x, 'deny') ? h('button', { className: 'ghost', onclick: () => send('deny', x) }, '拒绝') : '',
+      ok ? holdButton('按住允许这一次', () => send('allow', x)) : h('button', { className: 'ghost', disabled: true }, x.never ? '只能在电脑上允许' : '不能批准')];
+  } else if (x.kind === 'question' && can(x, 'answer')) out = !s.lock ? [note(NOT.nolock), back()] : [
+    (x.options || []).some(o => o.write) ? field(x, '或者自己写回答') : h('p', {}, '选一个，再点“回答”。'),
+    h('button', { id: 'send', onclick: () => { const d = draft(x); send('answer', x, { options: [...d.on].sort((p, q) => p - q), text: d.text.trim() }); } }, '回答')];
+  else if (x.kind === 'plan') out = !s.lock ? [note(NOT.nolock), back()] : [field(x, x.more ? '想说明一下就写在这里' : '想调整什么，写在这里'),
+    can(x, 'return') ? h('button', { id: 'send', className: 'ghost', onclick: () => send('return', x, { text: draft(x).text.trim() }) }, x.more ? '不用加' : '退回') : '',
+    can(x, 'agree') ? h('button', { onclick: () => send('agree', x, { text: draft(x).text.trim() }) }, x.more ? '同意加人' : '同意，开始') : ''];
+  else out = [note({ lasting: '这个选择长期有效，请回电脑上点。', reading: '正在读取它问的内容…', cut: '内容没有显示完整，请回电脑上处理。' }[x.never] || '这件事要回电脑上处理。'), back()];
+  $('foot').replaceChildren(...out.flat().filter(y => y !== ''));
+  marks();
+}
+$('stop').onclick = () => {
+  if (!sure) { sure = setTimeout(() => { sure = 0; draw(); }, 3000); draw(); return; }
+  clearTimeout(sure); sure = 0; if (now) send('stop', now); draw();
+};
 const step = n => { const list = state?.items || [], i = list.findIndex(x => x.id === at) + n; if (list[i]) { at = list[i].id; draw(); } };
 $('prev').onclick = () => step(-1); $('next').onclick = () => step(1);
-$('back').onclick = $('done').onclick = () => call('close');
+$('back').onclick = () => call('close');
 window.onRemote = s => { state = s; draw(); };
-window.onOpen = o => { theme = /^\w+$/.test(o.theme || '') ? o.theme : 'night'; card = o.card || ''; at = ''; document.documentElement.dataset.theme = theme; draw(); };
+window.onOpen = o => { theme = /^\w+$/.test(o.theme || '') ? o.theme : 'night'; card = o.card || ''; at = ''; held = null; asked = false; document.documentElement.dataset.theme = theme; draw(); };
 call('ready');
 </script>
 </body>

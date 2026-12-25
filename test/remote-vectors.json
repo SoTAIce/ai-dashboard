@@ -1,20 +1,24 @@
 {
-  "code": "437231",
+  "act": "{\"t\":\"state\",\"text\":\"删除 \u003ca\u003e \u0026 \\\"b\\\"\"}",
+  "actHash": "VoBHkrLf98z55gJt8TyMXTwZt0o7krxflQluGUfeXqc",
+  "code": "258357",
   "down": {
     "k": "sealed",
     "nonce": "BgYGBgYGBgYGBgYG",
     "seq": 12345678901,
-    "data": "oRY2JaN1yu20KtepgcIa8vGutIoL_SQTAaIQXtr_7r7euxphcOpp3ssnZJbHoSeJIFB0XxPnfAC_"
+    "data": "yToPDmq7UzE6i-bpVv69AMzsg9W-P-iUuJSWp0HzV1CP3c5an_5oIgG9Qmg71KlH49wS7mQLYZ4Y"
   },
+  "item": "{\"t\":\"state\",\"text\":\"删除 \u003ca\u003e \u0026 \\\"b\\\"\"}",
+  "itemHash": "REfMozZejdg90ph4SZlMNo74SfAKpCDkH8j3JUrxKmY",
   "join": {
     "k": "join",
-    "commit": "rUp60J3XZ-64A8iH3qr0_PcQEHOjAvpfIfWLRFkay8Q",
-    "mac": "N2NMH7hOuuAK55k59sSN69mmpHZWHKOjH3lbeM6X6ok"
+    "commit": "ISiN_K84Z7tCXbN9Hm91VIiqBIIzP_JiKArG3MKlp5M",
+    "mac": "Fz_xPG17QIlFCKqV4hIiesL4x5wjO9X1u-XxSGkS1As"
   },
   "nonce": {
     "k": "nonce",
     "nonce": "BAQEBAQEBAQEBAQEBAQEBA",
-    "mac": "7p7f9GcLLBQyz2u-XFzcd4cIWPSRHXNh9DsUWHwqsmk"
+    "mac": "CDNH5yPzWpCPhOSpMo36T7rUdTJGGMHcWSm4fQvy9xM"
   },
   "offer": {
     "k": "offer",
@@ -30,17 +34,18 @@
     "pub": "BFUPRxAD89-Xw99QaseX9nIfsaH7e49vg9IkSYplyI4kE2CT1wEuUJpzcVy9CwCjzA_0tcAbP_oZarH7MnA2uOY",
     "nonce": "BQUFBQUFBQUFBQUFBQUFBQ",
     "name": "5omL5py6",
-    "mac": "QvoWMq-2CQbiMUPVM3pvsytCoiR_YQIisbJkZdCKaOA"
+    "sign": "BDrasV1mJWvxXNcWA1s_BBRE5RL-0d1k1Lp1WX0g42bxVG0skKg-uroBWVCZ5fP_u9M4THSU3mdZ_dXmXvrpzGc",
+    "mac": "TAo3_tvDxOVJnuD15Csf4ANgvUsH_Ch2tMMd1sqofzA"
   },
   "secret": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM",
   "text": "{\"t\":\"state\",\"text\":\"删除 \u003ca\u003e \u0026 \\\"b\\\"\"}",
-  "toPcKey": "zyZ3Vd-eRaoCfuoFZG6JNjIbRM6Qcfpx6bHBBk9ZSKg",
-  "toPhoneKey": "GboVLNQM3g0rYst2qNU4JKkLbi-wNoWyj4v7zEr7u8g",
+  "toPcKey": "QKQldjpMrNlPEaAIsKCY4gTr1aEw_I8xMFWE-H2EHJg",
+  "toPhoneKey": "TLbQd2pQSGbSlTBg-rBOa7ESCGoM8n_AwNlH6R6df-g",
   "up": {
     "k": "sealed",
     "nonce": "BwcHBwcHBwcHBwcH",
     "seq": 1,
-    "data": "NVJtAtOyqckB96tETsU8YY3MpXi1ClaikPsN2RvYNKfyVlfkgfZrFaPJ0uo5w9hy01bF1jYfQWTD"
+    "data": "RWkxAA74SZmajEoyVQoEYCBjhM_jDJxqQPrhQPKpSvkfDdCxUc3QAwgTE0BWjs-j4eJ_epx3Z1z9"
   },
   "upNonce": "BwcHBwcHBwcHBwcH"
 }

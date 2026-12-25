@@ -83,8 +83,8 @@ final class RemoteCrypto {
 
     // ---------- 摘要和签名 ----------
 
-    /** 各部分用 | 连起来，它们自己都不含 | */
-    private static byte[] joined(String... parts) {
+    /** 各部分用 | 连起来，它们自己都不含 |（最后一个可以有） */
+    static byte[] joined(String... parts) {
         StringBuilder b = new StringBuilder(LABEL);
         for (String p : parts) b.append('|').append(p);
         return b.toString().getBytes(StandardCharsets.UTF_8);
@@ -101,12 +101,12 @@ final class RemoteCrypto {
         return m.doFinal();
     }
 
-    static String sign(byte[] secret, String... parts) throws GeneralSecurityException {
+    static String mac(byte[] secret, String... parts) throws GeneralSecurityException {
         return b64(hmac(secret, joined(parts)));
     }
 
-    static boolean signed(byte[] secret, String mac, String... parts) throws GeneralSecurityException {
-        return mac != null && MessageDigest.isEqual(mac.getBytes(StandardCharsets.UTF_8), sign(secret, parts).getBytes(StandardCharsets.UTF_8));
+    static boolean signed(byte[] secret, String got, String... parts) throws GeneralSecurityException {
+        return got != null && MessageDigest.isEqual(got.getBytes(StandardCharsets.UTF_8), mac(secret, parts).getBytes(StandardCharsets.UTF_8));
     }
 
     /** HKDF-SHA256，正好 32 字节 */
@@ -162,21 +162,23 @@ final class RemoteCrypto {
         final String pair;
         private final byte[] secret;
         private final PrivateKey key;
-        final String pub, nonce, name;
+        final String pub, nonce, name, sign;
         private String pcPub, commit;
         /** 配对完成后才有 */
         String code;
         byte[] toPhone, toPc;
 
-        Handshake(String pair, byte[] secret, String phoneName) throws GeneralSecurityException {
-            this(pair, secret, phoneName, newKey(), random(16));
+        /** sign：批准时签名用的公钥，在系统密钥库里、要验证指纹或锁屏密码才能用；没有锁屏时为空 */
+        Handshake(String pair, byte[] secret, String phoneName, String sign) throws GeneralSecurityException {
+            this(pair, secret, phoneName, newKey(), random(16), sign);
         }
 
-        private Handshake(String pair, byte[] secret, String phoneName, KeyPair k, byte[] nonce) {
-            this(pair, secret, phoneName, k.getPrivate(), encode(k.getPublic()), nonce);
+        private Handshake(String pair, byte[] secret, String phoneName, KeyPair k, byte[] nonce, String sign) {
+            this(pair, secret, phoneName, k.getPrivate(), encode(k.getPublic()), nonce, sign);
         }
 
-        Handshake(String pair, byte[] secret, String phoneName, PrivateKey key, byte[] pub, byte[] nonce) {
+        Handshake(String pair, byte[] secret, String phoneName, PrivateKey key, byte[] pub, byte[] nonce, String sign) {
+            this.sign = sign;
             this.pair = pair;
             this.secret = secret.clone();
             this.key = key;
@@ -189,8 +191,8 @@ final class RemoteCrypto {
         String[] join(String pcPub, String mac) throws GeneralSecurityException {
             if (!signed(secret, mac, "offer", pair, pcPub)) throw new GeneralSecurityException("forged");
             this.pcPub = pcPub;
-            commit = b64(hash("commit", pair, pub, nonce));
-            return new String[]{commit, sign(secret, "join", pair, pcPub, commit)};
+            commit = b64(hash("commit", pair, pub, nonce, sign));
+            return new String[]{commit, mac(secret, "join", pair, pcPub, commit)};
         }
 
         /** 核对电脑的随机数，算出密钥和 6 位数字，返回 reveal 的签名 */
@@ -201,13 +203,13 @@ final class RemoteCrypto {
             a.doPhase(decode(unb64(pcPub), ((java.security.interfaces.ECKey) key).getParams()), true);
             byte[] shared = a.generateSecret(), from = Arrays.copyOf(shared, shared.length + secret.length);
             System.arraycopy(secret, 0, from, shared.length, secret.length);
-            byte[] all = hash("all", pair, pcPub, pub, pcNonce, nonce);
+            byte[] all = hash("all", pair, pcPub, pub, pcNonce, nonce, sign);
             toPhone = hkdf(from, all, LABEL + " " + TO_PHONE);
             toPc = hkdf(from, all, LABEL + " " + TO_PC);
             byte[] c = hash("code", b64(all));
             code = String.format(java.util.Locale.ROOT, "%06d", new BigInteger(1, Arrays.copyOf(c, 8)).mod(BigInteger.valueOf(1_000_000)).intValue());
             Arrays.fill(from, (byte) 0);
-            return sign(secret, "reveal", pair, pub, nonce, name);
+            return mac(secret, "reveal", pair, pub, nonce, name, sign);
         }
 
         void forget() { Arrays.fill(secret, (byte) 0); }

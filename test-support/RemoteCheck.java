@@ -30,7 +30,7 @@ public final class RemoteCheck {
         final String pair = v.get("pair");
         byte[] secret = RemoteCrypto.unb64(v.get("secret"));
         RemoteCrypto.Handshake h = new RemoteCrypto.Handshake(pair, secret, v.get("phoneName"), RemoteCrypto.privateKey(RemoteCrypto.unb64(v.get("phoneKey"))),
-                RemoteCrypto.unb64(v.get("reveal.pub")), RemoteCrypto.unb64(v.get("phoneNonce")));
+                RemoteCrypto.unb64(v.get("reveal.pub")), RemoteCrypto.unb64(v.get("phoneNonce")), v.get("reveal.sign"));
         refused("别人的公钥", () -> h.join(v.get("reveal.pub"), v.get("offer.mac")));
         refused("还没 join", () -> h.reveal(v.get("nonce.nonce"), v.get("nonce.mac")));
         String[] join = h.join(v.get("offer.pub"), v.get("offer.mac"));
@@ -38,6 +38,8 @@ public final class RemoteCheck {
         same("join", join[1], v.get("join.mac"));
         refused("改过的随机数", () -> h.reveal(v.get("phoneNonce"), v.get("nonce.mac")));
         same("reveal", h.reveal(v.get("nonce.nonce"), v.get("nonce.mac")), v.get("reveal.mac"));
+        same("item", RemoteCrypto.b64(RemoteCrypto.hash("item", v.get("item"))), v.get("itemHash"));
+        same("act", RemoteCrypto.b64(java.security.MessageDigest.getInstance("SHA-256").digest(RemoteCrypto.joined("act", pair, v.get("act")))), v.get("actHash"));
         same("name", h.name, v.get("reveal.name"));
         same("code", h.code, v.get("code"));
         same("toPhone", RemoteCrypto.b64(h.toPhone), v.get("toPhoneKey"));

@@ -28,32 +28,53 @@ final class RemoteSession {
         void clear();
     }
 
-    interface Screen { void show(String json); }
+    interface Screen {
+        void show(String json);
+        /** 请用户验证指纹或锁屏密码，完成后调用 authed */
+        void auth();
+    }
 
-    private static final int WAIT_S = 25, WATCH_MS = 30_000, PAIR_MS = 150_000;
+    /** 批准时签名用的密钥，在 App 里由系统密钥库保管，验证一次管 10 分钟 */
+    interface Signer {
+        /** 为这次配对新建，返回公钥；手机没有锁屏时返回空 */
+        String create(String pair);
+        /** 用这次配对的密钥签名，返回 DER 格式 */
+        byte[] sign(String pair, byte[] data) throws NeedsUser, GeneralSecurityException;
+        /** 只留这次配对的，别的删掉 */
+        void keepOnly(String pair);
+    }
+
+    /** 离上次验证超过 10 分钟，要再验证一次 */
+    static final class NeedsUser extends Exception { }
+
+    private static final int WAIT_S = 25, WATCH_MS = 30_000, PAIR_MS = 150_000, RESULT_MS = 45_000;
     private static final long SEQ_AHEAD = 1000;
     private static final int MOST = 400 * 1024;
 
     private final String server, token, phoneName;
     private final Store store;
     private final Screen screen;
+    private final Signer signer;
 
     private JSONObject paired;                 // { pair, server, pc, out, in, seq, seen }
     private long seq, seqTop, seen;
     private String mark = "";
     private JSONArray items = new JSONArray();
-    private boolean watched, online;
+    private final java.util.Map<String, String> raws = new java.util.HashMap<>(); // 每件事收到时的原文，回应时算摘要
+    private boolean watched, online, acts, lock;
+    private JSONObject act;                    // 正在做的事：{ id, do, item, card, options, text, state, ok, why, detail }
     private String problem = "";
     private volatile int run;                  // 变了，之前的线程就停
     private volatile HttpURLConnection waiting;
     private JSONObject offer;                  // 扫到、还没确认的配对
 
-    RemoteSession(String server, String token, String phoneName, Store store, Screen screen) {
+    RemoteSession(String server, String token, String phoneName, Store store, Signer signer, Screen screen) {
         this.server = trim(server);
         this.token = token == null ? "" : token;
         this.phoneName = phoneName;
         this.store = store;
         this.screen = screen;
+        this.signer = signer;
         try {
             String raw = store.load();
             if (raw != null) {
@@ -102,6 +123,8 @@ final class RemoteSession {
     synchronized void stop() {
         run++;
         items = new JSONArray();
+        raws.clear();
+        act = null;
         watched = false;
         mark = "";
         if (paired != null) keep();
@@ -131,7 +154,7 @@ final class RemoteSession {
     private synchronized void showList() {
         if (paired == null) return;
         try {
-            say("list", problem, new JSONObject().put("pc", paired.optString("pc")).put("online", online).put("watched", watched).put("items", items));
+            say("list", problem, new JSONObject().put("pc", paired.optString("pc")).put("online", online).put("watched", watched).put("items", items).put("acts", acts).put("lock", lock).put("act", act));
         } catch (JSONException ignored) { }
     }
 
@@ -193,7 +216,7 @@ final class RemoteSession {
     /** 返回失败的原因，成功时为空 */
     private String shake(int mine, JSONObject q) throws GeneralSecurityException, JSONException {
         String id = q.getString("pair");
-        RemoteCrypto.Handshake h = new RemoteCrypto.Handshake(id, RemoteCrypto.unb64(q.getString("key")), phoneName);
+        RemoteCrypto.Handshake h = new RemoteCrypto.Handshake(id, RemoteCrypto.unb64(q.getString("key")), phoneName, signer.create(id));
         long end = System.currentTimeMillis() + PAIR_MS, after = 0;
         int step = 0;
         try {
@@ -216,10 +239,10 @@ final class RemoteSession {
                     step = 1;
                 } else if (step == 1 && k.equals("nonce")) {
                     String mac = h.reveal(m.optString("nonce"), m.optString("mac"));
-                    String why = send(id, new JSONObject().put("k", "reveal").put("pub", h.pub).put("nonce", h.nonce).put("name", h.name).put("mac", mac));
+                    String why = send(id, new JSONObject().put("k", "reveal").put("pub", h.pub).put("nonce", h.nonce).put("name", h.name).put("sign", h.sign).put("mac", mac));
                     if (!why.isEmpty()) return why;
                     step = 2;
-                    synchronized (this) { if (run == mine) say("pair", "", copy("step", "compare").put("code", h.code)); }
+                    synchronized (this) { if (run == mine) say("pair", "", copy("step", "compare").put("code", h.code).put("nolock", h.sign.isEmpty())); }
                 } else if (step == 2 && k.equals("sealed")) {
                     // 能解开，说明电脑上点了「确认」。到这时才保存，之前的配对也到这时才换掉
                     RemoteCrypto.open(h.toPhone, id, RemoteCrypto.TO_PHONE, m.optLong("seq"), m.optString("nonce"), m.optString("data"));
@@ -229,6 +252,7 @@ final class RemoteSession {
                         seq = seqTop = 1;
                         seen = 0;
                         try { store.save(paired.toString()); } catch (IOException e) { paired = null; return "store"; }
+                        signer.keepOnly(id);
                     }
                     return "";
                 }
@@ -287,6 +311,7 @@ final class RemoteSession {
                 paired = null;
                 items = new JSONArray();
                 store.clear();
+                signer.keepOnly("");
                 run++;
                 notifyAll();
                 say("none", "removed");
@@ -295,7 +320,23 @@ final class RemoteSession {
             boolean fresh = !s.optString("mark").equals(mark);
             mark = s.optString("mark");
             watched = s.optBoolean("watched");
-            items = s.optJSONArray("items") == null ? new JSONArray() : s.optJSONArray("items");
+            acts = s.optBoolean("acts");
+            lock = s.optBoolean("lock");
+            items = new JSONArray();
+            raws.clear();
+            JSONArray list = s.optJSONArray("items");
+            for (int i = 0; list != null && i < list.length(); i++) {
+                try {
+                    JSONObject x = new JSONObject(list.getString(i));
+                    raws.put(x.getString("id"), list.getString(i));
+                    items.put(x);
+                } catch (JSONException ignored) { }
+            }
+            JSONArray did = s.optJSONArray("did");
+            for (int i = 0; did != null && act != null && i < did.length(); i++) {
+                JSONObject d = did.optJSONObject(i);
+                if (d != null && d.optString("id").equals(act.optString("id"))) finish(d.optBoolean("ok"), d.optString("why"), d.optString("detail"));
+            }
             if (!watched && fresh) notifyAll(); // 电脑刚启动，还不知道我在看
             showList();
         }
@@ -320,6 +361,84 @@ final class RemoteSession {
                 }
             }
         }
+    }
+
+    // ---------- 回应 ----------
+
+    /** 拒绝和停止随时都能点，别的都要先验证：它们会让 AI 动起来 */
+    private static boolean needsLock(String what) { return !what.equals("deny") && !what.equals("stop"); }
+
+    /** 页面上点了什么：{ do, item, card, options, text }。同一时间只做一件 */
+    synchronized void act(JSONObject ask) {
+        if (paired == null || act != null && !act.optString("state").equals("done")) return;
+        try {
+            act = new JSONObject().put("id", RemoteCrypto.b64(RemoteCrypto.random(12))).put("do", ask.getString("do")).put("item", ask.optString("item")).put("card", ask.optString("card"))
+                    .put("options", ask.optJSONArray("options") == null ? new JSONArray() : ask.optJSONArray("options")).put("text", ask.optString("text"));
+        } catch (JSONException e) { act = null; return; }
+        go();
+    }
+
+    /** 没等到结果时再发一次。编号不变，电脑已经做过的话不会再做，只会再说一遍结果 */
+    synchronized void again() { if (act != null && act.optString("state").equals("done")) go(); }
+
+    /** 看过结果了 */
+    synchronized void seen() { if (act != null && act.optString("state").equals("done")) { act = null; showList(); } }
+
+    synchronized void authed(boolean ok) {
+        if (act == null || !act.optString("state").equals("auth")) return;
+        if (ok) go(); else finish(false, "cancelled", "");
+    }
+
+    private synchronized void go() {
+        state("sent");
+        final JSONObject a = act;
+        final int mine = run;
+        new Thread(() -> {
+            String why = attempt(a);
+            synchronized (RemoteSession.this) {
+                if (act != a || run != mine) return;
+                if (why == null) { state("auth"); screen.auth(); return; }
+                if (!why.isEmpty()) { finish(false, why, ""); return; }
+            }
+            pause(mine, RESULT_MS);
+            synchronized (RemoteSession.this) { if (act == a && run == mine && a.optString("state").equals("sent")) finish(false, "timeout", ""); }
+        }, "remote-act").start();
+    }
+
+    private void state(String s) {
+        try { act.put("state", s); } catch (JSONException ignored) { }
+        showList();
+    }
+
+    private void finish(boolean ok, String why, String detail) {
+        try { act.put("ok", ok).put("why", why).put("detail", detail); } catch (JSONException ignored) { }
+        state("done");
+    }
+
+    /** 签名、加密、发出。返回失败的原因，成功时为空；要先验证时为 null */
+    private String attempt(JSONObject a) {
+        String id, body;
+        boolean guarded = needsLock(a.optString("do"));
+        synchronized (this) {
+            if (paired == null) return "none";
+            id = paired.optString("pair");
+            String raw = raws.get(a.optString("item"));
+            if (raw == null && !a.optString("do").equals("stop")) return "answered"; // 等验证的时候，已经在别处处理了
+            if (guarded && !lock) return "nolock";
+            try {
+                body = new JSONObject().put("id", a.getString("id")).put("mark", mark).put("do", a.getString("do")).put("item", a.getString("item")).put("card", a.getString("card"))
+                        .put("hash", raw == null ? "" : RemoteCrypto.b64(RemoteCrypto.hash("item", raw))).put("options", a.getJSONArray("options")).put("text", a.getString("text")).toString();
+            } catch (JSONException | GeneralSecurityException e) { return "store"; }
+        }
+        try {
+            JSONObject says = new JSONObject().put("t", "act").put("body", body);
+            if (guarded) says.put("sig", RemoteCrypto.b64(signer.sign(id, RemoteCrypto.joined("act", id, body))));
+            return tell(says);
+        } catch (NeedsUser e) {
+            return null;
+        } catch (GeneralSecurityException e) {
+            return "lock-gone";
+        } catch (JSONException e) { return "store"; }
     }
 
     /** 加密后发给电脑，返回失败的原因 */

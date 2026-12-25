@@ -39,6 +39,9 @@ public class RemoteActivity extends Activity {
     private WebView web;
     private RemoteSession session;
     private boolean ready, shown;
+    /** 正在系统的验证界面上：我们被盖住了，但不算离开 */
+    private boolean asking;
+    private static final int ASK = 1, ASK_MS = 60_000;
     private String link;
 
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
@@ -87,6 +90,8 @@ public class RemoteActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        main.removeCallbacks(gaveUp);
+        asking = false;
         if (session != null) session.stop();
         open(intent);
         begin();
@@ -94,7 +99,10 @@ public class RemoteActivity extends Activity {
 
     private void open(Intent i) {
         link = i.getStringExtra(LINK);
-        session = Build.VERSION.SDK_INT < 23 ? null : new RemoteSession(i.getStringExtra(SERVER), i.getStringExtra(TOKEN), Build.MODEL, new SecureStore(pairFile(this)), this::show);
+        session = Build.VERSION.SDK_INT < 23 ? null : new RemoteSession(i.getStringExtra(SERVER), i.getStringExtra(TOKEN), Build.MODEL, new SecureStore(pairFile(this)), new SignKey(this), new RemoteSession.Screen() {
+            @Override public void show(String json) { RemoteActivity.this.show(json); }
+            @Override public void auth() { main.post(RemoteActivity.this::askUser); }
+        });
     }
 
     /** 页面准备好、而且正在前台时才开始 */
@@ -111,6 +119,31 @@ public class RemoteActivity extends Activity {
         } else session.start();
     }
 
+    /** 请系统验证指纹或锁屏密码。通过后，签名密钥 10 分钟内可用 */
+    @SuppressWarnings("deprecation")
+    private void askUser() {
+        android.app.KeyguardManager km = (android.app.KeyguardManager) getSystemService(KEYGUARD_SERVICE);
+        Intent i = km == null ? null : km.createConfirmDeviceCredentialIntent("确认是你", "验证后 10 分钟内可以批准、回答和确认分工");
+        if (i == null || !shown) { if (session != null) session.authed(false); return; }
+        asking = true;
+        main.postDelayed(gaveUp, ASK_MS);
+        try { startActivityForResult(i, ASK); } catch (RuntimeException e) { answered(false); asking = false; }
+    }
+
+    /** 验证界面放着不管：当作离开了，不再接收内容 */
+    private final Runnable gaveUp = () -> { if (asking && !shown) { asking = false; if (session != null) session.stop(); } };
+
+    private void answered(boolean ok) {
+        main.removeCallbacks(gaveUp);
+        if (asking) session.authed(ok); // 不在等了的话，会话已经停了
+    }
+
+    @Override
+    protected void onActivityResult(int code, int result, Intent data) {
+        super.onActivityResult(code, result, data);
+        if (code == ASK) answered(result == RESULT_OK);
+    }
+
     private void show(String json) {
         main.post(() -> { if (!isFinishing()) web.evaluateJavascript("onRemote(" + js(json) + ")", null); });
     }
@@ -123,18 +156,21 @@ public class RemoteActivity extends Activity {
         super.onResume();
         shown = true;
         hideSystemUi();
+        if (asking) { asking = false; return; } // 验证完回来，会话一直在
         begin();
     }
 
     @Override
     protected void onPause() {
         shown = false;
-        if (session != null) session.stop(); // 不在看了，电脑就不再上传
+        if (session != null && !asking) session.stop(); // 不在看了，电脑就不再上传
         super.onPause();
     }
 
     @Override
     protected void onDestroy() {
+        main.removeCallbacksAndMessages(null);
+        if (session != null) session.stop();
         web.destroy();
         super.onDestroy();
     }
@@ -164,11 +200,15 @@ public class RemoteActivity extends Activity {
         public void call(String json) {
             main.post(() -> {
                 String t;
-                try { t = new JSONObject(json).optString("t"); } catch (JSONException e) { return; }
+                JSONObject o;
+                try { o = new JSONObject(json); t = o.optString("t"); } catch (JSONException e) { return; }
                 switch (t) {
                     case "ready": ready = true; begin(); break;
                     case "pair": if (session != null) session.pair(); break;
                     case "cancel": if (session != null) session.cancelPair(); finish(); break;
+                    case "act": if (session != null) session.act(o); break;
+                    case "again": if (session != null) session.again(); break;
+                    case "seen": if (session != null) session.seen(); break;
                     case "close": finish(); break;
                     default:
                 }
