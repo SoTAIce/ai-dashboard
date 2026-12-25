@@ -9,6 +9,7 @@
 - **五个页面，左右滑动**：总览 / Claude / Gemini / 会话进度 / 设置
 - **自定义主题**：6 套配色预设（墨夜、纯黑、森林、落日、纸白、海盐）+ 2 套特效主题（2077 霓虹 HUD、田园像素农场），可改强调色、字号
 - **看板功能**：屏幕常亮、自动翻页、夜间调暗、额度到 80% / 95% 各提醒一次、按最近速度预测额度多久用完
+- **额度走势**：「统计」页显示最近 30 天 Claude、Antigravity、Codex 每天最高用到多少，可以在「设置」页导出 CSV
 - **测试**：`node --test`（不用装任何东西）
 - **全部零依赖**：只需要 Node.js 18 以上，不用 `npm install`
 - **形象**：Codex 用 AI 重新绘制，设定参考 [ZipZipPipe](https://www.pixiv.net/artworks/148186519) 的 GPT 娘（白发龙娘）二创形象，不是 OpenAI 官方角色
@@ -125,6 +126,25 @@ node ~/ai-dashboard/agent.mjs doctor
 
 更新顺序：先更新服务器（`server/` 和 `web/`），再把电脑上的 `agent.mjs` 换成新的并重启后台采集，最后在 Tengen 里开启推送。
 
+### 额度走势
+
+「统计」页的柱子是当天 5 小时额度的最高值，线是当天 7 天额度的最高值。到过 80% 的日子整列变黄，到过 95% 变红。点一下某天可以看准确数字。横着的手机一屏放不下，用左上角的「额度走势 / 用量复盘」切换（会记住；自动翻页时两块轮流显示），竖屏和电脑上两块都显示。
+
+- **从更新服务器那天开始记录**，保留 30 天。没有收到额度的日子是空缺（小圆点），不是 0。只记官方额度，不记按参考值估算的数。
+- **一天从几点开始，按看看板的设备所在时区**，和服务器时区无关。断网后补发的旧读数会算进它自己那一天。
+- **导出**：电脑上打开 `https://你的域名/#admin`，「设置」→「额度走势」→「导出 CSV」，可以直接用 Excel 打开。
+- 记录和其他数据一起存在 `state.json` 的 `quotaTrend` 里，三个来源记满 30 天通常约 20 KB。`state.json` 如果整个损坏，服务器会从空白开始，并把原文件另存为 `state.json.bad`。
+
+自己取数据：`GET /api/quota-trend?tz=Asia/Shanghai`，口令和 `/api/state` 一样用 `VIEW_TOKEN`（`Authorization: Bearer …` 或 `&token=…`）。`tz` 是 IANA 时区名，不带时按服务器时区，不认识时返回 400。`days` 固定 30 项，从旧到新，最后一项是今天；百分比是 0–100 的整数，没有记录是 `null`；`gemini` 就是 Antigravity：
+
+```json
+{ "tz": "Asia/Shanghai", "today": "2026-12-25", "days": [
+  { "date": "2026-12-25",
+    "claude": { "five_hour": 83, "seven_day": 41 },
+    "codex":  { "five_hour": 96, "seven_day": null },
+    "gemini": { "five_hour": null, "seven_day": null } } ] }
+```
+
 ### 额度读取出错时
 
 Claude 令牌过期、本地代理没开、`agy` 找不到或没登录、接口格式变了，这些错误除了写进 `~/.ai-dashboard/agent.log`，还会连同「最后一次读成功的时间」一起上报。看板上对应的额度卡片会写明怎么修（例如「读取失败：令牌已过期，打开一下 Claude 桌面版或 Claude Code 让它续期」）和「数字停在 x 分钟前」，顶部横幅也会提示。修好后下一次读取成功，提示自动消失。
@@ -199,9 +219,11 @@ APK 由 GitHub Actions 编译，不需要在电脑上装 Android Studio：
 
 ```
 server/server.mjs     中转服务（接收、保存、实时推送，同时提供网页）
+server/quota-trend.mjs  额度走势：记录每天最高值、清理过期、按时区汇总
 server/.env.example   配置模板
 collector/agent.mjs   电脑端采集器（hooks、状态栏、本地队列、用量与额度采集、开机自启、诊断）
 web/                  手机看板（PWA）
+web/trend.js          额度走势的计算和 CSV（页面和测试共用）
 web/vendor/qrcode.js  二维码生成（qrcode-generator 2.0.4，Kazuhiko Arase，MIT 许可），用于手机配对
 android/              安卓 App 外壳（WebView，全屏横屏 + 常亮）
 .github/workflows/    GitHub Actions：编译 APK 并发布到 Releases

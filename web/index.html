@@ -40,10 +40,18 @@
     </div>
   </section>
 
-  <!-- 3 统计复盘（唯一用量与趋势图页，支持 5h / 7d 切换） -->
+  <!-- 3 统计：30 天额度走势 + 用量复盘（支持 5h / 7d 切换） -->
   <section class="page usage-page" data-title="统计">
-    <div class="usage-bar">
-      <span class="eyebrow" style="margin:0">用量复盘</span>
+    <!-- 横着的手机放不下两块，用 usage-tabs 切换；竖屏和电脑上两块都显示 -->
+    <div class="usage-bar trend-bar">
+      <span class="eyebrow">额度走势</span>
+      <div class="seg usage-tabs"><button data-v="trend">额度走势</button><button data-v="recap">用量复盘</button></div>
+      <span class="trend-note" id="trendNote"></span>
+    </div>
+    <div class="card trend-card" id="trend"></div>
+    <div class="usage-bar recap-bar">
+      <span class="eyebrow">用量复盘</span>
+      <div class="seg usage-tabs"><button data-v="trend">额度走势</button><button data-v="recap">用量复盘</button></div>
       <div class="seg" id="usageWin">
         <button data-w="h5">5 小时</button>
         <button data-w="d7">7 天</button>
@@ -87,6 +95,12 @@
         <p class="muted small">Claude Code 启用状态栏后会自动显示官方 5h / 7d 剩余%；未收到官方值或 Antigravity 可在此填估算上限。</p>
         <label class="row"><span class="lbl">Claude 5h / 7d</span><input type="number" id="budgetClaude" inputmode="numeric" placeholder="5h 如 5000000" class="mid"><input type="number" id="budgetClaude7d" inputmode="numeric" placeholder="7d 如 50000000" class="mid"></label>
         <label class="row"><span class="lbl">Antigravity 5h / 7d</span><input type="number" id="budgetGemini" inputmode="numeric" placeholder="5h 如 3000000" class="mid"><input type="number" id="budgetGemini7d" inputmode="numeric" placeholder="7d 如 30000000" class="mid"></label>
+      </div>
+      <div class="card">
+        <div class="eyebrow">额度走势</div>
+        <p class="muted small">把最近 30 天每天的最高用量存成表格，可以直接用 Excel 打开。没有记录的日子留空。</p>
+        <button type="button" class="ghost" id="exportCsv">导出 CSV</button>
+        <p class="export-msg" id="exportMsg" role="status" hidden></p>
       </div>
       <div class="card">
         <div class="eyebrow">屏幕与提醒</div>
@@ -176,6 +190,7 @@
 </div>
 
 <script src="quota.js"></script>
+<script src="trend.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

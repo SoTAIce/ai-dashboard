@@ -441,11 +441,186 @@ function renderUsageProvider(source) {
 function renderUsagePage() {
   $('#usageWin')?.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.w === (settings.usageWin || 'h5')));
   SOURCES.forEach(renderUsageProvider);
+  renderTrend();
 }
 $('#usageWin')?.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   settings.usageWin = b.dataset.w; saveSettings(true); render();
 });
+
+// ===== 额度走势：最近 30 天每天最高用到多少 =====
+// 数据量比实时状态大得多，单独从只读接口拿：有新额度、换了一天，或满 10 分钟时才重新读。
+let trend = null, trendErr = '', trendOkAt = 0, trendTried = 0, trendSeen = '', trendBusy = false;
+async function fetchTrend() {
+  if (!token) throw new Error('还没有填查看口令');
+  const ac = new AbortController(), timer = setTimeout(() => ac.abort(), 15_000);
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; // 一天从几点开始，按看的人的时区
+  try {
+    let r;
+    try { r = await fetch(`api/quota-trend?tz=${encodeURIComponent(tz)}&token=${encodeURIComponent(token)}`, { signal: ac.signal }); }
+    catch { throw new Error(AidTrend.failText()); }
+    if (!r.ok) throw new Error(AidTrend.failText(r.status));
+    const data = await r.json().catch(() => null);
+    if (!Array.isArray(data?.days) || !data.days.length) throw new Error('服务器返回的内容不对');
+    return data;
+  } finally { clearTimeout(timer); }
+}
+function setTrend(data) { trend = data; trendErr = ''; trendOkAt = Date.now(); }
+async function loadTrend(force = false) {
+  const now = Date.now();
+  if (trendBusy || !token || (!force && now - trendTried < 20_000)) return;
+  const seen = SOURCES.map(s => state.limits?.[s]?.receivedAt || 0).join() + new Date().toDateString();
+  if (!force && trend && !trendErr && seen === trendSeen && now - trendTried < 10 * 60_000) return;
+  trendBusy = true; trendTried = now; trendSeen = seen;
+  try { setTrend(await fetchTrend()); } catch (e) { trendErr = e.message; }
+  trendBusy = false;
+  renderTrend(); drawTrend();
+}
+const trendSources = () => SOURCES.filter(s => hasSource(s) || AidTrend.hasData(trend, s));
+
+let trendDrawn = '';
+function renderTrend() {
+  loadTrend();
+  const el = $('#trend'), note = $('#trendNote');
+  if (!el) return;
+  const list = trendSources(), first = trend && AidTrend.firstDate(trend, list);
+  // 内容没变就不重画，免得每次推送都把点开的数字提示冲掉
+  const sig = [trendOkAt, trendErr, trendBusy && !trend, list].join('|');
+  if (sig === trendDrawn) return;
+  trendDrawn = sig;
+  el.classList.toggle('is-msg', !first);
+  if (!trend) {
+    note.innerHTML = '';
+    el.innerHTML = trendErr
+      ? `<div class="trend-msg"><b>⚠ 走势读取失败</b><span>${esc(trendErr)}</span><button class="ghost" id="trendRetry">重试</button></div>`
+      : `<div class="trend-msg"><span>${token ? '正在读取走势…' : '填好查看口令后显示'}</span></div>`;
+    return;
+  }
+  const stale = trendErr ? `<span class="tn-err">⚠ 更新失败：${esc(trendErr)}，图停在 ${hhmm(trendOkAt)}</span>` : '';
+  if (!first) {
+    note.innerHTML = stale;
+    el.innerHTML = '<div class="trend-msg"><b>从今天开始记录</b><span>收到额度后，这里显示每天最高用到多少，保留 30 天</span></div>';
+    return;
+  }
+  const { short, NEAR, levelOf } = AidTrend;
+  note.innerHTML = stale || (first > trend.days[0].date ? `<span>${short(first)} 开始记录</span>` : '')
+    + `<span class="tn-key"><i class="k-near"></i>到过 ${NEAR}%</span><span class="tn-key"><i class="k-near k-full"></i>到过 ${AidTrend.FULL}%</span><span class="tn-key"><i class="k-none"></i>没有记录</span>`;
+  const num = (label, v) => `<span class="tr-num ${levelOf(v)}"><small>${label}</small><b>${v == null ? '—' : v + '%'}</b></span>`;
+  el.innerHTML = list.map(s => {
+    const m = AidTrend.summary(trend, s);
+    const info = m
+      ? `<div class="tr-nums">${num('5h', m.last.five_hour)}${num('7d', m.last.seven_day)}</div>
+         <div class="tr-top">最高 ${m.top.win === 'five_hour' ? '5h' : '7d'} ${m.top.pct}%（${short(m.top.date)}）</div>`
+      : '<div class="tr-top">还没有记录</div>';
+    return `<div class="tr-row" style="--c:var(--${s})">
+      <div class="tr-info"><div class="tr-name"><i class="swatch" style="background:var(--c)"></i><span class="name">${NAMES[s]}</span>
+        ${m ? `<span class="tr-when">${m.last.isToday ? '今天' : short(m.last.date)}</span>` : ''}</div>${info}</div>
+      <div class="chart tr-plot" data-src="${s}"></div></div>`;
+  }).join('') + `<div class="tr-row tr-foot"><div class="tr-key"><span><i class="k-h5"></i>5 小时</span><span><i class="k-d7"></i>7 天</span></div>
+    <div class="chart tr-axis"></div></div>`;
+}
+// 柱 = 当天 5 小时额度最高，线 = 当天 7 天额度最高，同一把 0–100% 的尺。到过 80% 的日子整列垫底色、顶上加标记。
+const TREND_GUTTER = 30; // 左边写刻度
+function drawTrend() {
+  const el = $('#trend');
+  if (!trend || !el || el.classList.contains('is-msg')) return;
+  const list = trendSources(), days = AidTrend.visibleDays(trend, list), n = days.length;
+  const first = AidTrend.firstDate(trend, list);
+  const xOf = W => { const slot = (W - TREND_GUTTER) / n; return { slot, mid: i => TREND_GUTTER + (i + .5) * slot }; };
+  el.querySelectorAll('.tr-plot').forEach(box => {
+    const W = box.clientWidth, H = box.clientHeight, size = `${W}x${H}/${settings.theme}`;
+    if (!W || !H || box.dataset.size === size) return;
+    box.dataset.size = size;
+    const src = box.dataset.src, { slot, mid } = xOf(W);
+    const top = 10, base = H - 7, // 底下留够：7 天额度是 0% 时，线和圆点的下半截也要画得出来
+       y = v => top + (base - top) * (1 - v / 100);
+    const bw = Math.min(34, Math.max(3, slot * .62)), round = FX || THEMES[settings.theme]?.fx ? 0 : 3;
+    const line = (v, cls) => `<line class="${cls}" x1="${TREND_GUTTER}" x2="${W}" y1="${y(v)}" y2="${y(v)}"/>`;
+    let back = '', bars = '', hits = '';
+    days.forEach((d, i) => {
+      const c = d[src], x = mid(i) - bw / 2, lv = AidTrend.levelOf(AidTrend.peak(c));
+      if (lv) back += `<g class="tr-near ${lv}"><rect class="wash" x="${mid(i) - slot / 2}" y="0" width="${slot}" height="${base}"/><rect x="${mid(i) - slot / 2 + 1}" y="0" width="${slot - 2}" height="5"/></g>`;
+      if (c.five_hour != null) {
+        const h = Math.max(2, base - y(c.five_hour)), r = Math.min(round, h, bw / 2), t = base - h;
+        bars += `<path class="tr-bar" d="M${x},${base}V${t + r}Q${x},${t} ${x + r},${t}H${x + bw - r}Q${x + bw},${t} ${x + bw},${t + r}V${base}Z"/>`;
+      }
+      if (!AidTrend.has(c) && d.date > first) bars += `<circle class="tr-none" cx="${mid(i)}" cy="${base - 6}" r="1.8"/>`;
+      hits += `<rect class="hit" x="${mid(i) - slot / 2}" y="0" width="${slot}" height="${H}" data-i="${i}"/>`;
+    });
+    const segs = AidTrend.segments(days, src, 'seven_day');
+    // 前后都空缺、连不成线的那天，画一段比柱子宽的横线，和图例里的一样
+    const tick = Math.min(slot, bw + 12) / 2;
+    const path = segs.map(s => (s.length > 1 ? 'M' + s.map(([i, v]) => `${mid(i)},${y(v)}`).join('L') : `M${mid(s[0][0]) - tick},${y(s[0][1])}h${tick * 2}`)).join('');
+    // 天数少时每天加圆点
+    const dots = segs.flatMap(s => (s.length > 1 && n <= 10 ? s : [])).map(([i, v]) => `<circle class="tr-dot" cx="${mid(i)}" cy="${y(v)}" r="4.5"/>`).join('');
+    const label = (v, dy) => `<text class="axis" x="${TREND_GUTTER - 6}" y="${y(v) + dy}" text-anchor="end">${v}</text>`;
+    const m = AidTrend.summary(trend, src);
+    const aria = m ? `${NAMES[src]} 最近 ${n} 天额度走势，最高 ${m.top.pct}%，在 ${AidTrend.short(m.top.date)}` : `${NAMES[src]} 还没有记录`;
+    box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(aria)}">${back}${line(100, 'grid-line')}${line(0, 'grid-line')}
+      ${label(100, 4)}${label(0, 0)}${bars}${line(AidTrend.NEAR, 'tr-limit')}${H >= 56 ? label(AidTrend.NEAR, 6) : ''}
+      <path class="tr-halo" d="${path}"/><path class="tr-line" d="${path}"/>${dots}${hits}</svg>`;
+  });
+  const ax = el.querySelector('.tr-axis'), W = ax?.clientWidth;
+  if (!W || ax.dataset.size === String(W)) return;
+  ax.dataset.size = String(W);
+  const { slot, mid } = xOf(W), step = Math.max(1, Math.ceil(46 / slot));
+  ax.innerHTML = `<svg viewBox="0 0 ${W} 16">` + days.map((d, i) => ((n - 1 - i) % step ? ''
+    : `<text class="axis" x="${Math.min(mid(i), W - 13)}" y="12" text-anchor="middle">${i === n - 1 ? '今天' : AidTrend.short(d.date)}</text>`)).join('') + '</svg>';
+}
+// 点一下（或鼠标移过）某天，显示那天的准确数字
+let trendTipTimer = null;
+function showTrendTip(e) {
+  const i = Number(e.target.dataset?.i), box = e.target.closest?.('.tr-plot');
+  if (!box || isNaN(i)) return;
+  hideTrendTip();
+  const list = trendSources(), d = AidTrend.visibleDays(trend, list)[i], c = d[box.dataset.src];
+  const day = new Date(d.date + 'T12:00').toLocaleDateString(undefined, { month: 'long', day: 'numeric', weekday: 'short' });
+  const tip = box.appendChild(Object.assign(document.createElement('div'), { className: 'tip' }));
+  const v = x => (x == null ? '没有记录' : x + '%');
+  tip.textContent = AidTrend.has(c) ? `${day}  5 小时 ${v(c.five_hour)} · 7 天 ${v(c.seven_day)}` : `${day}  没有记录`;
+  const r = e.target.getBoundingClientRect(), br = box.getBoundingClientRect(), half = tip.offsetWidth / 2;
+  tip.style.left = `${Math.max(half, Math.min(br.width - half, r.left - br.left + r.width / 2))}px`;
+  if (e.pointerType !== 'mouse') trendTipTimer = setTimeout(hideTrendTip, 4000);
+}
+function hideTrendTip() { clearTimeout(trendTipTimer); document.querySelectorAll('.tr-plot .tip').forEach(t => t.remove()); }
+$('#trend')?.addEventListener('pointerover', showTrendTip);
+$('#trend')?.addEventListener('pointerdown', showTrendTip);
+$('#trend')?.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') hideTrendTip(); });
+$('#trend')?.addEventListener('click', e => { if (e.target.id === 'trendRetry') loadTrend(true); });
+if (window.ResizeObserver && $('#trend')) new ResizeObserver(() => drawTrend()).observe($('#trend')); // 横幅出现、切换视图时高度会变
+
+// 横着的手机一屏只放一块，记住上次看的是哪块；其他屏幕两块都显示（见 style.css）
+const oneViewMedia = matchMedia('(orientation: landscape) and (max-height: 640px)');
+function setUsageView(v, remember = true) {
+  $('.usage-page').dataset.view = v;
+  document.querySelectorAll('.usage-tabs button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
+  if (remember) localStorage.setItem('aid_usage_view', v);
+}
+setUsageView(localStorage.getItem('aid_usage_view') === 'recap' ? 'recap' : 'trend', false);
+document.querySelectorAll('.usage-tabs').forEach(t => t.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  setUsageView(b.dataset.v); render();
+}));
+
+// 导出 CSV：重新读一次，并用同一份数据更新图，两边的数字才对得上
+async function exportCsv() {
+  const btn = $('#exportCsv'), msg = $('#exportMsg');
+  const say = (text, kind = '') => { msg.textContent = text; msg.className = 'export-msg ' + kind; msg.hidden = false; };
+  btn.disabled = true; say('正在读取…');
+  try {
+    const data = await fetchTrend();
+    setTrend(data); render();
+    if (!AidTrend.firstDate(data, SOURCES)) { say('还没有记录，没有可以导出的内容。收到额度后再来导出。', 'warn'); return; }
+    const url = URL.createObjectURL(new Blob([AidTrend.toCsv(data, SOURCES, NAMES)], { type: 'text/csv;charset=utf-8' }));
+    const a = Object.assign(document.createElement('a'), { href: url, download: `额度走势_${data.today}.csv` });
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    say(`✓ 已导出：额度走势_${data.today}.csv`, 'ok');
+  } catch (e) { say(`⚠ 导出失败：${e.message}。`, 'bad'); }
+  finally { btn.disabled = false; }
+}
+$('#exportCsv')?.addEventListener('click', exportCsv);
+
 $('#ovClaude')?.addEventListener('click', () => goTo(2));
 $('#ovGemini')?.addEventListener('click', () => goTo(2));
 $('#ovCodex')?.addEventListener('click', () => goTo(2));
@@ -747,7 +922,7 @@ $('#quotaDismiss')?.addEventListener('click', () => hideQuotaAlert());
 $('#quotaOpen')?.addEventListener('click', () => {
   const a = quotaAlertShown;
   hideQuotaAlert();
-  if (a) { settings.usageWin = a.row.win === 'seven_day' ? 'd7' : 'h5'; saveSettings(false); render(); }
+  if (a) { settings.usageWin = a.row.win === 'seven_day' ? 'd7' : 'h5'; saveSettings(false); setUsageView('recap', false); render(); }
   const i = pages.findIndex(p => p.matches('.usage-page'));
   if (i >= 0) goTo(i);
 });
@@ -888,7 +1063,7 @@ function render() {
   renderSessions();
   checkQuotaAlerts();
   renderSettingsInfo();
-  requestAnimationFrame(() => { drawCharts(); document.dispatchEvent(new Event('aid:render')); });
+  requestAnimationFrame(() => { drawCharts(); drawTrend(); document.dispatchEvent(new Event('aid:render')); });
 }
 
 // ===== 时钟、翻页、常亮 =====
@@ -1067,6 +1242,11 @@ setInterval(() => {
   const every = Math.max(5, Number(settings.cycleSec) || 20) * 1000;
   if (!settings.autoCycle || detailKey || alertSession || quotaAlertShown || Date.now() - lastTouch < 60000 || Date.now() - lastCycle < every) return;
   lastCycle = Date.now();
+  // 横屏的统计页一次只显示一块：先走势、再复盘，然后才翻到下一页
+  if (oneViewMedia.matches && pages[current]?.matches('.usage-page')) {
+    if ($('.usage-page').dataset.view === 'trend') { setUsageView('recap', false); render(); return; }
+    setUsageView('trend', false);
+  }
   const cycleCount = isAdmin ? pages.length - 1 : pages.length;
   goTo((current + 1) % cycleCount); // 自动翻页不经过「设置」页
 }, 1000);
@@ -1270,6 +1450,7 @@ $('#loginForm').onsubmit = e => {
   token = $('#tokenInput').value.trim();
   localStorage.setItem('aid_token', token);
   $('#login').hidden = true;
+  trendTried = 0; trendErr = '';
   connect();
 };
 

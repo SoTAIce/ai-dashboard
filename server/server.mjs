@@ -6,6 +6,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { updateHistory } from './quota-history.mjs';
+import { loadTrend, recordTrend, pruneTrend, trendByDay } from './quota-trend.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 loadEnvFile(path.join(HERE, '.env'));
@@ -44,10 +45,22 @@ function loadEnvFile(file) {
 // ---------- 状态 ----------
 let state = { sessions: {}, usage: {}, limits: {}, feed: [], devices: {}, settings: {} };
 const transcripts = new Map(); // key -> 最近对话与思考（仅放内存，不落盘）
-try {
-  state = { ...state, ...JSON.parse(fs.readFileSync(DATA_FILE, 'utf8')) };
-  state.settings ||= {};
-} catch { /* 首次启动 */ }
+const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
+if (fs.existsSync(DATA_FILE)) {
+  try {
+    const saved = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
+    if (!isObj(saved)) throw new Error('内容不是对象');
+    // 类型不对的字段用默认值，其余照旧
+    for (const k of Object.keys(state)) if (Array.isArray(state[k]) ? !Array.isArray(saved[k]) : !isObj(saved[k])) delete saved[k];
+    state = { ...state, ...saved };
+  } catch (err) {
+    // 整个文件读不出来：先留一份，免得下次存盘把 30 天的记录直接盖掉
+    let kept = '原文件没能备份';
+    try { fs.copyFileSync(DATA_FILE, DATA_FILE + '.bad'); kept = '原文件已另存为 .bad'; } catch { }
+    console.error(`读取 ${DATA_FILE} 失败（${err.message}），这次从空白开始；${kept}`);
+  }
+}
+state.quotaTrend = loadTrend(state.quotaTrend); // 额度走势；旧文件没有这个字段，或字段坏了，都能启动
 
 let saveTimer = null;
 function persist() {
@@ -59,6 +72,8 @@ function persist() {
     });
   }, 1000);
 }
+
+if (pruneTrend(state.quotaTrend)) persist();
 
 const STATUS_BY_EVENT = {
   // Claude Code
@@ -227,6 +242,8 @@ function applyLimits(b) {
   // 换算时间里混着网络耗时，所以留 30 秒余量；超过 10 分钟的旧数据也不再当成当前额度。
   const dataAt = Number(b.ts) > 0 ? Math.min(now, Number(b.ts)) : now;
   const outdated = now - dataAt > 10 * 60_000 || (prev.dataAt && dataAt < prev.dataAt - 30_000);
+  // 走势记的是「那天最高到过多少」，补发的旧读数也是真实读数，照样计入它自己那一天
+  if (hasRl) recordTrend(state.quotaTrend, src, rl, dataAt, now);
   if (hasRl && !outdated) {
     next.rate_limits = { ...(prev.rate_limits || {}), ...rl };
     next.history = updateHistory(prev.history, rl, dataAt); // 看板据此估算多久用完
@@ -273,7 +290,8 @@ function prune() {
 function publicState() {
   prune();
   // feed（最近动态）手机端没有用到，不再随每次推送整份发出去
-  const { feed, ...rest } = state;
+  // 额度走势有 30 天的量，只从 /api/quota-trend 读
+  const { feed, quotaTrend, ...rest } = state;
   return { ...rest, serverTime: Date.now() };
 }
 
@@ -290,6 +308,7 @@ function broadcast() {
 // 心跳用真正的事件，手机端据此判断连接是否还活着（注释行浏览器收不到）
 setInterval(() => { for (const res of clients) res.write(`event: ping\ndata: ${Date.now()}\n\n`); }, 20000);
 setInterval(() => { if (prune()) broadcast(); }, 15000);
+setInterval(() => { if (pruneTrend(state.quotaTrend)) persist(); }, 10 * 60_000); // 一直没有新推送时，过期的走势也要清掉
 
 // ---------- HTTP ----------
 function safeEq(a, b) {
@@ -383,6 +402,14 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/state') {
       if (!safeEq(bearer(req, url), VIEW_TOKEN)) return send(res, 401, { error: 'unauthorized' });
       return send(res, 200, publicState());
+    }
+
+    // 额度走势（只读）：?tz=Asia/Shanghai 是看的人的时区，决定一天从几点开始；不带就按服务器时区
+    if (p === '/api/quota-trend' && req.method === 'GET') {
+      if (!safeEq(bearer(req, url), VIEW_TOKEN)) return send(res, 401, { error: 'unauthorized' });
+      const tz = url.searchParams.get('tz') || Intl.DateTimeFormat().resolvedOptions().timeZone;
+      try { return send(res, 200, trendByDay(state.quotaTrend, tz)); }
+      catch (err) { if (err instanceof RangeError) return send(res, 400, { error: 'bad tz' }); throw err; }
     }
 
     if (p === '/api/session') {

@@ -1,6 +1,6 @@
 // 离线时也能打开页面外壳；数据接口不缓存。
-const CACHE = 'aid-v20';
-const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'quota.js', 'icon.svg', 'manifest.webmanifest'];
+const CACHE = 'aid-v21';
+const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'quota.js', 'trend.js', 'icon.svg', 'manifest.webmanifest'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL))); self.skipWaiting(); });
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))));

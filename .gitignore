@@ -1,6 +1,7 @@
 server/.env
 server/state.json
 server/state.json.tmp
+server/state.json.bad
 node_modules/
 .claude/
 # 安卓签名密钥：只放本机，内容填到 GitHub 仓库 Secrets，千万别提交

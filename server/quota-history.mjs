@@ -9,7 +9,7 @@ export const HISTORY_RULES = {
 const RESET_TOLERANCE_MS = 10 * 60_000; // 状态栏和官方接口给的重置时间可能差几秒到几分钟
 const DROP_TOLERANCE = 2;               // 两个来源的百分比精度不同，掉 2 个点以内不算重置
 
-const toMs = v => (typeof v === 'number' ? (v < 1e12 ? v * 1000 : v) : Date.parse(v) || null);
+export const toMs = v => (typeof v === 'number' ? (v < 1e12 ? v * 1000 : v) : Date.parse(v) || null);
 
 // prev：上一次的 history 对象（可能为空）；rl：这次合并后的 rate_limits；now：服务器时间
 export function updateHistory(prev, rl, now = Date.now()) {
