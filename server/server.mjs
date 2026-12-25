@@ -7,6 +7,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { updateHistory } from './quota-history.mjs';
 import { loadTrend, recordTrend, pruneTrend, trendByDay } from './quota-trend.mjs';
+import { createRelay } from './relay.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 loadEnvFile(path.join(HERE, '.env'));
@@ -361,11 +362,24 @@ function serveStatic(req, res, url) {
   });
 }
 
+const relay = createRelay();
+setInterval(relay.sweep, 15_000);
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
   const p = url.pathname;
   try {
     if (p === '/api/health') return send(res, 200, { ok: true });
+
+    // 转交电脑和手机 App 之间的加密内容，见 relay.mjs。口令只认请求头，不认网址里的，免得留在代理的日志里
+    if (p === '/api/relay/pc' || p === '/api/relay/phone') {
+      const side = p.endsWith('pc') ? 'pc' : 'phone';
+      if (!safeEq(bearer(req, new URL('http://x')), side === 'pc' ? INGEST_TOKEN : VIEW_TOKEN)) return send(res, 401, { error: 'unauthorized' });
+      const body = req.method === 'POST' ? await readJson(req) : null;
+      const [code, out] = await relay.handle(side, req.method, url.searchParams, body, res);
+      if (!res.destroyed) send(res, code, out);
+      return;
+    }
 
     if (p.startsWith('/api/') && req.method === 'POST') {
       if (!safeEq(bearer(req, url), INGEST_TOKEN)) return send(res, 401, { error: 'unauthorized' });

@@ -1,0 +1,46 @@
+{
+  "code": "437231",
+  "down": {
+    "k": "sealed",
+    "nonce": "BgYGBgYGBgYGBgYG",
+    "seq": 12345678901,
+    "data": "oRY2JaN1yu20KtepgcIa8vGutIoL_SQTAaIQXtr_7r7euxphcOpp3ssnZJbHoSeJIFB0XxPnfAC_"
+  },
+  "join": {
+    "k": "join",
+    "commit": "rUp60J3XZ-64A8iH3qr0_PcQEHOjAvpfIfWLRFkay8Q",
+    "mac": "N2NMH7hOuuAK55k59sSN69mmpHZWHKOjH3lbeM6X6ok"
+  },
+  "nonce": {
+    "k": "nonce",
+    "nonce": "BAQEBAQEBAQEBAQEBAQEBA",
+    "mac": "7p7f9GcLLBQyz2u-XFzcd4cIWPSRHXNh9DsUWHwqsmk"
+  },
+  "offer": {
+    "k": "offer",
+    "pub": "BG_wO5SSQc4drdQ1GeaWDgqFtBppoFwygQOqK84VlMoWPE91OlW_AdxT9sCwx-7ni0DG_30lqW4igrmJzvccFEo",
+    "mac": "plY9QoVFx7Iu2KVAtNmJbQ8DRMsI-iAosFVgLXkU9cY"
+  },
+  "pair": "pair-for-the-test-01",
+  "phoneKey": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI",
+  "phoneName": "手机",
+  "phoneNonce": "BQUFBQUFBQUFBQUFBQUFBQ",
+  "reveal": {
+    "k": "reveal",
+    "pub": "BFUPRxAD89-Xw99QaseX9nIfsaH7e49vg9IkSYplyI4kE2CT1wEuUJpzcVy9CwCjzA_0tcAbP_oZarH7MnA2uOY",
+    "nonce": "BQUFBQUFBQUFBQUFBQUFBQ",
+    "name": "5omL5py6",
+    "mac": "QvoWMq-2CQbiMUPVM3pvsytCoiR_YQIisbJkZdCKaOA"
+  },
+  "secret": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM",
+  "text": "{\"t\":\"state\",\"text\":\"删除 \u003ca\u003e \u0026 \\\"b\\\"\"}",
+  "toPcKey": "zyZ3Vd-eRaoCfuoFZG6JNjIbRM6Qcfpx6bHBBk9ZSKg",
+  "toPhoneKey": "GboVLNQM3g0rYst2qNU4JKkLbi-wNoWyj4v7zEr7u8g",
+  "up": {
+    "k": "sealed",
+    "nonce": "BwcHBwcHBwcHBwcH",
+    "seq": 1,
+    "data": "NVJtAtOyqckB96tETsU8YY3MpXi1ClaikPsN2RvYNKfyVlfkgfZrFaPJ0uo5w9hy01bF1jYfQWTD"
+  },
+  "upNonce": "BwcHBwcHBwcHBwcH"
+}

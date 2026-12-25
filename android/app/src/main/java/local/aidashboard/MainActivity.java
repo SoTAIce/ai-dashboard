@@ -44,6 +44,7 @@ import android.webkit.WebViewClient;
 public class MainActivity extends Activity {
     private static final String PREFS = "aid";
     private static final String KEY_SERVER = "server";
+    private static final String KEY_THEME = "theme";
     private static final String SETUP_URL = "file:///android_asset/setup.html";
 
     private WebView web;
@@ -95,12 +96,55 @@ public class MainActivity extends Activity {
     private boolean handlePairing(Intent intent) {
         if (intent == null || !Intent.ACTION_VIEW.equals(intent.getAction())) return false;
         Uri u = intent.getData();
-        if (u == null || !"aidashboard".equals(u.getScheme()) || !"connect".equals(u.getHost())) return false;
+        if (u == null || !"aidashboard".equals(u.getScheme())) return false;
+        if ("pair".equals(u.getHost())) return handleRemotePairing(u);
+        if (!"connect".equals(u.getHost())) return false;
         String server = u.getQueryParameter("server");
         String token = u.getQueryParameter("token");
         web.loadUrl(SETUP_URL + "#pair=1&server=" + Uri.encode(server == null ? "" : server)
                 + "&token=" + Uri.encode(token == null ? "" : token));
         return true;
+    }
+
+    /**
+     * 扫了 Tengen 上的配对码：aidashboard://pair?…。交给内置页面去问你，这里只负责打开它。
+     * 返回 false 时照常打开看板。
+     */
+    private boolean handleRemotePairing(Uri u) {
+        if (prefs.getString(KEY_SERVER, null) == null) {
+            showSetup("请先连接看板，再扫一次电脑上的配对码");
+            return true;
+        }
+        openRemote(null, null, u.toString());
+        return web.getUrl() != null; // App 是被扫码打开的，还要把看板也打开，回来时才有东西看
+    }
+
+    /** 打开内置页面。看板网页只能做到这一步：它拿不到配对密钥，也看不到里面的内容 */
+    private void openRemote(String theme, String card, String link) {
+        if (theme != null) prefs.edit().putString(KEY_THEME, theme).apply();
+        startActivity(new Intent(this, RemoteActivity.class)
+                .putExtra(RemoteActivity.SERVER, prefs.getString(KEY_SERVER, ""))
+                .putExtra(RemoteActivity.TOKEN, viewToken())
+                .putExtra(RemoteActivity.THEME, prefs.getString(KEY_THEME, "night"))
+                .putExtra(RemoteActivity.CARD, card)
+                .putExtra(RemoteActivity.LINK, link));
+    }
+
+    /** 查看口令：内置页面取加密内容时要用。由系统密钥库加密保存，安卓 6 以下不存 */
+    private SecureStore tokenStore() {
+        return Build.VERSION.SDK_INT < 23 ? null : new SecureStore(new java.io.File(getFilesDir(), "view.bin"));
+    }
+
+    private String viewToken() {
+        SecureStore s = tokenStore();
+        String t = s == null ? null : s.load();
+        return t == null ? "" : t;
+    }
+
+    private void rememberToken(String token) {
+        SecureStore s = tokenStore();
+        if (s == null || token == null || token.isEmpty() || token.length() > 500 || token.equals(viewToken())) return;
+        try { s.save(token); } catch (java.io.IOException ignored) { }
     }
 
     /** 测试服务器：先看 api/health 是不是看板服务器，再用口令访问 api/state。在后台线程里跑，结果回调给设置页 */
@@ -250,6 +294,7 @@ public class MainActivity extends Activity {
     /** 只允许在 WebView 里打开看板服务器和设置页；其它链接交给系统浏览器。 */
     private boolean handleNavigation(Uri uri) {
         if (isOurPage(uri)) return false;
+        if ("aidashboard".equals(uri.getScheme())) return true; // 配对只能由你扫码开始，网页不能代劳
         try {
             startActivity(new Intent(Intent.ACTION_VIEW, uri));
         } catch (Exception ignored) {
@@ -323,10 +368,30 @@ public class MainActivity extends Activity {
                     return;
                 }
                 prefs.edit().putString(KEY_SERVER, server).apply();
+                rememberToken(token);
                 String url = server;
                 if (token != null && !token.isEmpty()) url += "#token=" + Uri.encode(token);
                 web.loadUrl(url);
             });
+        }
+
+        /** 看板网页登录后调用：内置页面也要用这个查看口令 */
+        @JavascriptInterface
+        public void rememberToken(final String token) {
+            runOnUiThread(() -> MainActivity.this.rememberToken(token));
+        }
+
+        /** 和电脑上的 Tengen 配对过没有，决定显不显示「去处理」 */
+        @JavascriptInterface
+        public boolean isPaired() {
+            return Build.VERSION.SDK_INT >= 23 && RemoteActivity.pairFile(MainActivity.this).exists();
+        }
+
+        /** 打开内置页面，看等你处理的事。card 是看板上那张卡片的编号 */
+        @JavascriptInterface
+        public void openRemote(final String theme, final String card) {
+            final String t = theme != null && theme.matches("\\w{1,20}") ? theme : "night", c = card != null && card.matches("[\\w-]{1,80}") ? card : "";
+            runOnUiThread(() -> MainActivity.this.openRemote(t, c, null));
         }
 
         /** 测试能不能连上服务器、口令对不对；结果通过 window.onTestResult(结果) 回调 */

@@ -131,6 +131,16 @@ node ~/ai-dashboard/agent.mjs doctor
 3. **在 Tengen 里开启**：左下角「设置」→「手机看板」，填看板地址（`https://你的域名`）和 `INGEST_TOKEN`，点「测试连接」，再点「保存并开启」。手机上用的是 `VIEW_TOKEN`，别填反。
 4. **确认**：手机打开看板，Tengen 里有对话在工作时，「会话进度」会出现卡片；三家额度读到后显示在「总览」。
 
+### 在 App 里看完整内容
+
+看板卡片上只有一句话。安卓 App 和电脑上的 Tengen 配对后，「需要你确认」的弹窗和卡片上会多一个「去处理」，点开能看到**完整**的命令、改动、提问和分工。这一版只能看，回应仍要回电脑上。
+
+- **配对**：在 Tengen 的「设置 → 手机看板」里点「配对手机 App」，用手机的系统相机扫码，核对两边的 6 位数字，在电脑上确认。二维码里没有任何口令。
+- **加密**：内容在电脑和手机之间端到端加密（AES-256-GCM）。服务器只转交密文，没有密钥，只放内存，不写进 `state.json`。
+- **页面装在 App 里**，不从服务器下载，运行在单独的进程。看板网页只能请 App 打开它，拿不到密钥，也看不到内容。
+- **取消**：在 Tengen 里点「移除手机」，立刻失效。
+- 需要安卓 6 以上，服务器和 App 都要是新版。没更新时看板和以前一样，只是没有「去处理」。手机浏览器里没有这个功能。
+
 ### 更新服务器
 
 在服务器上运行（装在 `/opt/ai-dashboard`、服务名是 `ai-dashboard` 时）：
@@ -234,6 +244,7 @@ APK 由 GitHub Actions 编译，不需要在电脑上装 Android Studio：
 
 ```
 server/server.mjs     中转服务（接收、保存、实时推送，同时提供网页）
+server/relay.mjs      转交电脑和手机 App 之间的加密内容，只放内存
 server/quota-trend.mjs  额度走势：记录每天最高值、清理过期、按时区汇总
 server/.env.example   配置模板
 server/update.sh      在服务器上更新到最新版
@@ -241,6 +252,7 @@ collector/agent.mjs   电脑端采集器（hooks、状态栏、本地队列、�
 web/                  手机看板（PWA）
 web/trend.js          额度走势的计算和 CSV（页面和测试共用）
 web/vendor/qrcode.js  二维码生成（qrcode-generator 2.0.4，Kazuhiko Arase，MIT 许可），用于手机配对
-android/              安卓 App 外壳（WebView，全屏横屏 + 常亮）
+android/              安卓 App 外壳（WebView，全屏横屏 + 常亮）；内置的「等你处理」页面在 assets/remote.html
+test/remote-vectors.json  和 Tengen 核对加密用的数据，从 tengen 仓库原样复制
 .github/workflows/    GitHub Actions：编译 APK 并发布到 Releases
 ```

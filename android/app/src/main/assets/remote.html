@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>等你处理</title>
+<style>
+/* 装在 App 里的页面，不从看板服务器下载。样子跟随看板的主题。 */
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+[hidden] { display: none !important; }
+:root { --bg: #0f1115; --card: #171a20; --in: #0f1216; --text: #eef0f3; --muted: #9aa1ab; --border: #2a2f38; --accent: #c64f10; --on: #fff; --live: #ef7a3c;
+  --warn: #fbb315; --bad: #ff7272; --good: #3ccf55; --r: 18px; --rb: 12px; --mono: ui-monospace, "Cascadia Mono", "Roboto Mono", monospace; color-scheme: dark; }
+[data-theme=oled] { --bg: #000; --card: #0d0e10; --in: #050506; --text: #e8e8e8; --border: #26282d; --accent: #1f6fc2; --live: #6bb1ff; }
+[data-theme=forest] { --bg: #0c1512; --card: #13201b; --in: #0b1411; --text: #e4efe9; --muted: #93aba0; --border: #264036; --accent: #0a7d1b; --live: #4ed066; }
+[data-theme=dusk] { --bg: #18111a; --card: #221825; --in: #170f19; --text: #f3e6ef; --muted: #b29dab; --border: #3f2e3d; --accent: #c2336f; --live: #ff86b6; }
+[data-theme=paper] { --bg: #f3efe8; --card: #fffdf9; --in: #f3efe6; --text: #1d1b18; --muted: #69645c; --border: #ded7ca; --accent: #b8480f; --live: #b8480f; --warn: #8d5c00; --bad: #b02c1f; --good: #2f6f12; color-scheme: light; }
+[data-theme=sea] { --bg: #eaf0f6; --card: #fff; --in: #eef3f8; --text: #122030; --muted: #55637a; --border: #cfdae6; --accent: #1b67ba; --live: #1b67ba; --warn: #8d5c00; --bad: #b02c1f; --good: #2f6f12; color-scheme: light; }
+[data-theme=cyber] { --bg: linear-gradient(rgba(7,7,13,.5), rgba(7,7,13,.78)), #07070d url(remote/cyber-bg.webp) center/cover; --card: rgba(13,14,25,.92); --in: rgba(4,5,12,.88); --text: #e6f6ff; --muted: #93a3c0; --border: #234a63; --accent: #fcee0a; --on: #0b0b12; --live: #fcee0a; --warn: #ff9e1b; --bad: #ff5470; --good: #00ff9f; --r: 0px; --rb: 0px; }
+[data-theme=farm] { --bg: #23406b url(remote/farm-bg.webp) center/cover; --card: #f6e3b4; --in: #fff5d8; --text: #3d2412; --muted: #714e2e; --border: #8a4f24; --accent: #a8480d; --live: #a8480d; --warn: #8d5c00; --bad: #b02c1f; --good: #2f6f12; --r: 0px; --rb: 0px; color-scheme: light; }
+html, body { margin: 0; height: 100%; }
+body { background: var(--bg); color: var(--text); overflow: hidden; user-select: none; -webkit-user-select: none; font: 14px/1.45 system-ui, -apple-system, Roboto, "Noto Sans SC", "PingFang SC", sans-serif;
+  display: flex; flex-direction: column; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+p, h1, h2, dl, dd { margin: 0; }
+[data-theme=farm] .sky { color: #fffbea; text-shadow: 1px 1px 0 #3d2412, -1px -1px 0 #3d2412, 1px -1px 0 #3d2412, -1px 1px 0 #3d2412; }
+.card { background: var(--card); border: 1px solid var(--border); border-radius: var(--r); }
+[data-theme=farm] .card { border-width: 4px; }
+[data-theme=cyber] .card { clip-path: polygon(0 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%); }
+button { font: inherit; font-size: 15px; font-weight: 600; line-height: 1; height: 46px; padding: 0 20px; border: 1px solid transparent; border-radius: var(--rb); background: var(--accent); color: var(--on); white-space: nowrap; flex: none; }
+button.ghost { background: var(--card); color: var(--text); border-color: var(--border); }
+button.icon { width: 44px; height: 44px; padding: 0; display: grid; place-items: center; background: none; color: inherit; border: 0; }
+button:disabled { opacity: .35; }
+.dim { color: var(--muted); }
+header { height: 52px; flex: none; display: flex; align-items: center; gap: 4px; padding: 0 20px 0 8px; }
+header h1 { font-size: 16px; font-weight: 700; white-space: nowrap; }
+header .proj { font-size: 13px; margin-left: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+header .state { margin-left: auto; display: flex; align-items: center; gap: 7px; font-size: 13px; white-space: nowrap; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--good); flex: none; } .dot.off { background: var(--bad); }
+.steps { display: flex; align-items: center; gap: 2px; font-size: 13px; margin-left: 10px; font-variant-numeric: tabular-nums; }
+main { flex: 1; min-height: 0; padding: 0 20px; display: flex; flex-direction: column; }
+footer { min-height: 74px; flex: none; display: flex; align-items: center; gap: 12px; padding: 0 20px; }
+footer p { flex: 1; font-size: 13.5px; }
+.scroll { overflow-y: auto; scrollbar-width: none; overscroll-behavior: contain; } .scroll::-webkit-scrollbar { display: none; }
+.av { border-radius: 10px; object-fit: cover; display: block; flex: none; background: var(--in); }
+.two { flex: 1; min-height: 0; display: grid; grid-template-columns: 268px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 12px; }
+.about, .body { min-height: 0; } .about { padding: 15px 16px; display: flex; flex-direction: column; gap: 11px; overflow-wrap: anywhere; }
+.who { display: flex; align-items: center; gap: 11px; } .who b { font-size: 15px; } .who p { font-size: 12.5px; color: var(--muted); }
+.about h2 { font-size: 17px; line-height: 1.4; } .about > p { font-size: 13.5px; color: var(--muted); }
+.tag { align-self: flex-start; margin-top: auto; padding: 3px 11px; border: 1px solid; border-radius: 99px; font-size: 12.5px; font-weight: 600; color: var(--warn); }
+.body { padding: 13px 16px; display: flex; flex-direction: column; gap: 9px; min-width: 0; }
+.body .bar { display: flex; gap: 12px; font-size: 12.5px; color: var(--muted); } .body .bar span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .body .bar span:last-child { margin-left: auto; white-space: nowrap; } .bar .cut { color: var(--warn); }
+.text { flex: 1; min-height: 0; padding: 11px 13px; border-radius: var(--rb); background: var(--in); }
+.text p { font: 13px/1.65 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; padding: 0 6px; min-height: 1.65em; }
+.text .add { background: color-mix(in srgb, var(--good) 16%, transparent); } .text .del { background: color-mix(in srgb, var(--bad) 16%, transparent); }
+.one { flex: 1; min-height: 0; padding: 17px 20px; display: flex; flex-direction: column; gap: 13px; overflow-wrap: anywhere; }
+.one h2 { font-size: 17px; line-height: 1.45; white-space: pre-wrap; } .one .lead { font-size: 14.5px; white-space: pre-wrap; }
+.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.cell { padding: 13px 15px; border-radius: var(--rb); background: var(--in); display: flex; gap: 12px; } .cell b { display: block; font-size: 15px; } .cell span { font-size: 12.5px; color: var(--muted); } .cell p { margin-top: 6px; font-size: 13.5px; }
+.mid { flex: 1; min-height: 0; display: grid; place-items: center; text-align: center; padding: 12px 20px; }
+.mid > div { max-width: 540px; display: flex; flex-direction: column; align-items: center; gap: 14px; } .mid h2 { font-size: 20px; } .mid p { font-size: 14.5px; text-wrap: balance; }
+.code { font: 700 54px/1.1 var(--mono); letter-spacing: .12em; padding-left: .12em; font-variant-numeric: tabular-nums; }
+.row { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
+.spin { width: 26px; height: 26px; border: 3px solid var(--border); border-top-color: var(--live); border-radius: 50%; animation: spin .9s linear infinite; } @keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation-duration: 3s; } }
+@media (orientation: portrait) { .two { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); } .grid { grid-template-columns: minmax(0, 1fr); } }
+</style>
+</head>
+<body>
+<header class="sky">
+  <button class="icon" id="back" aria-label="返回看板"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+  <h1 id="title"></h1><span class="proj" id="proj"></span>
+  <span class="steps" id="steps" hidden><button class="icon" id="prev" aria-label="上一件"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><span id="count"></span><button class="icon" id="next" aria-label="下一件"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button></span>
+  <span class="state" id="state" hidden><i class="dot" id="dot"></i><span id="online"></span></span>
+</header>
+<main id="main"></main>
+<footer id="foot" class="sky" hidden><p id="note"></p><button id="done">返回看板</button></footer>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+// 所有内容都用 textContent 放进页面：命令和 AI 写的话里可能有 HTML
+const h = (tag, props, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.flat().filter(x => x != null && x !== '')); return e; };
+const call = (t, more) => window.AidRemote && AidRemote.call(JSON.stringify({ t, ...more }));
+const NAMES = { claude: 'Claude', codex: 'Codex', gemini: 'Antigravity' };
+let theme = 'night', card = '', at = '', state = null, drawn = '';
+
+const avatar = (agent, size) => h('img', { className: 'av', alt: '', width: size, height: size, src: `remote/${['cyber', 'farm'].includes(theme) ? theme : 'night'}-${NAMES[agent] ? agent : 'claude'}.webp` });
+const what = x => ({
+  command: ['要你批准', '想运行一条命令', '完整命令'], file: ['要你批准', '想改 1 个文件', '改动'], tool: ['要你批准', '在等你批准', '命令行上显示的内容'],
+  question: ['有个问题', '', ''], plan: [x.more ? '想加帮手' : '分工等你确认', '', ''], other: ['等你处理', '在等你处理', '说明'],
+}[x.kind] || ['等你处理', '在等你处理', '说明']);
+const why = x => x.judge === 'risk' ? '这条命令可能有风险，负责人没有替你决定。' : x.judge === 'late' ? '负责人没有及时决定，所以来问你。' : x.judge ? '负责人说：' + x.judge : '';
+
+function person(x) {
+  const name = x.who || (x.lead ? '负责人' : NAMES[x.agent] || 'AI'), more = [NAMES[x.agent], x.model].filter(y => y && y !== name).join(' · ');
+  return h('div', { className: 'who' }, avatar(x.agent, 42), h('div', {}, h('b', {}, name), more ? h('p', {}, more) : ''));
+}
+function lines(text, diff) {
+  return text.split('\n').map(l => h('p', { className: !diff ? '' : /^\s*\d*\s*\+/.test(l) ? 'add' : /^\s*\d*\s*-(?!-{3})/.test(l) ? 'del' : '' }, l));
+}
+function item(x) {
+  const [, title, label] = what(x);
+  if (x.kind === 'plan') return h('section', { className: 'card one scroll' }, h('p', { className: 'lead' }, x.text),
+    h('div', { className: 'grid' }, (x.parts || []).map(p => h('div', { className: 'cell' }, avatar(p.agent, 44), h('div', {}, h('b', {}, p.name), h('span', {}, [NAMES[p.agent], p.model].filter(Boolean).join(' · ')), p.what ? h('p', {}, p.what) : '')))));
+  if (x.kind === 'question') return h('section', { className: 'card one scroll' }, person(x), h('h2', {}, x.text),
+    h('div', { className: 'grid' }, (x.options || []).filter(o => !o.write).map(o => h('div', { className: 'cell' }, h('div', {}, h('b', {}, o.label), h('span', {}, o.more || ''))))),
+    x.multi ? h('p', { className: 'dim' }, '可以选多个。') : '');
+  return h('div', { className: 'two' },
+    h('section', { className: 'card about scroll' }, person(x), h('h2', {}, title), x.why ? h('p', {}, x.why) : '', why(x) ? h('p', {}, why(x)) : '', x.judge === 'risk' ? h('span', { className: 'tag' }, '可能有风险') : ''),
+    h('section', { className: 'card body' }, h('div', { className: 'bar' }, h('span', {}, x.file || label), h('span', { className: x.cut ? 'cut' : '' }, x.cut ? '没有显示完整' : '已显示完整')),
+      h('div', { className: 'text scroll' }, x.text ? lines(x.text, x.kind === 'file') : h('p', {}, '内容太长或读不出来，请回电脑上看。'))));
+}
+const middle = (title, text, ...kids) => h('div', { className: 'mid' }, h('div', { className: 'sky' }, title ? h('h2', {}, title) : '', text ? h('p', {}, text) : '', ...kids));
+const buttons = (...list) => h('div', { className: 'row' }, list.map(([name, f, ghost]) => h('button', { className: ghost ? 'ghost' : '', onclick: f }, name)));
+
+const PROBLEMS = {
+  unreachable: '连不上看板服务器，正在重试。', token: '看板的查看口令不对，请回看板重新登录。', old: '看板服务器还是旧版本，请先更新它。',
+  tls: '和看板的安全连接没有建立，请检查证书。', redirect: '看板的地址会跳转到别处，请改用跳转后的地址。', other: '看板服务器出错了，正在重试。', store: '这台手机保存不了配对信息。',
+};
+const FAILED = {
+  'bad-code': '这个二维码不对，请在电脑上重新显示一个。', expired: '二维码已过期，或电脑上没有确认。请在电脑上重新开始。', forged: '收到的内容不是那台电脑发出的，已经停止配对。请重新开始。',
+  'other-server': '这个二维码是另一个看板的。先在看板里换成那个服务器，再扫一次。',
+};
+
+function draw() {
+  const s = state; if (!s) return;
+  const list = s.view === 'list' ? s.items || [] : [];
+  let i = list.findIndex(x => x.id === at);
+  if (i < 0) { i = card ? list.findIndex(x => x.card === card) : 0; if (i < 0) i = 0; }
+  const x = list[i]; at = x ? x.id : ''; if (x) card = x.card;
+  $('title').textContent = s.view === 'pair' ? '配对' : x ? what(x)[0] : '等你处理';
+  $('proj').textContent = x ? [x.project, x.talk].filter(Boolean).join(' · ') : '';
+  $('steps').hidden = list.length < 2; $('count').textContent = `${i + 1} / ${list.length}`; $('prev').disabled = i === 0; $('next').disabled = i === list.length - 1;
+  $('state').hidden = s.view !== 'list'; $('dot').className = 'dot' + (s.online ? '' : ' off'); $('online').textContent = s.online ? '电脑在线' : '电脑不在线';
+  $('foot').hidden = !x;
+  $('note').textContent = !s.online ? (PROBLEMS[s.why] || '电脑可能在休眠，或 Tengen 没有打开。') : '这一版只能看，请回电脑上处理。';
+  // 正文没变就不重画，免得看到一半跳回顶部
+  const sig = JSON.stringify(x && s.view === 'list' ? [x, theme] : [s, theme]);
+  if (sig === drawn) return; drawn = sig;
+  const plain = s.plain ? h('p', { className: 'dim sky' }, '这个看板地址没有加密（http://）：查看口令会明文经过网络。命令和对话仍是加密的。') : '';
+  let out;
+  if (s.view === 'pair') {
+    if (s.why) out = middle('没有配对成功', FAILED[s.why] || PROBLEMS[s.why] || '出错了，请重新开始。', buttons(['返回看板', () => call('close')]));
+    else if (s.step === 'ask') out = middle(`和“${s.pc || '这台电脑'}”配对？`, '配对后，可以在这里看到它上面等你处理的命令、改动和分工。' + (s.again ? '之前配对的电脑会被换掉。' : ''), plain, buttons(['取消', () => call('cancel'), true], ['配对', () => call('pair')]));
+    else if (s.step === 'compare') out = middle('', '电脑上也显示这 6 位数字吗？一样的话，在电脑上点“确认”。', h('div', { className: 'code', ariaLabel: s.code.split('').join(' ') }, s.code), h('p', { className: 'dim sky' }, '不一样就在电脑上点“不一样”。'));
+    else out = middle('', '正在和电脑联系…', h('div', { className: 'spin' }));
+  } else if (s.view === 'none') {
+    out = s.why === 'removed' ? middle('已经取消配对', '电脑上移除了这台手机，这里不再显示任何内容。', buttons(['返回看板', () => call('close')]))
+      : s.why === 'old-android' ? middle('这台手机的系统太旧', '需要安卓 6 或更新的版本。看板照常能用。', buttons(['返回看板', () => call('close')]))
+      : middle('还没有配对电脑', '在电脑上打开 Tengen 的“设置 → 手机看板”，点“配对手机 App”，再用手机相机扫那个二维码。', buttons(['返回看板', () => call('close')]));
+  } else if (x) out = item(x);
+  else if (!s.online) out = middle('电脑不在线', PROBLEMS[s.why] || '电脑可能在休眠，或 Tengen 没有打开。连上后会自动显示。', buttons(['返回看板', () => call('close')]));
+  else if (!s.watched) out = middle('', '正在从电脑取内容…', h('div', { className: 'spin' }));
+  else out = middle('没有等你处理的事', '有新的会自动显示在这里。', buttons(['返回看板', () => call('close')]));
+  $('main').replaceChildren(out);
+}
+const step = n => { const list = state?.items || [], i = list.findIndex(x => x.id === at) + n; if (list[i]) { at = list[i].id; draw(); } };
+$('prev').onclick = () => step(-1); $('next').onclick = () => step(1);
+$('back').onclick = $('done').onclick = () => call('close');
+window.onRemote = s => { state = s; draw(); };
+window.onOpen = o => { theme = /^\w+$/.test(o.theme || '') ? o.theme : 'night'; card = o.card || ''; at = ''; document.documentElement.dataset.theme = theme; draw(); };
+call('ready');
+</script>
+</body>
+</html>

@@ -735,7 +735,8 @@ function renderSessions() {
       : (s.status === 'done' && s.turnDurationMs ? `<span class="timer">用时 ${durClock(s.turnDurationMs)}</span>` : '');
     let bodyBox = '';
     if (s.status === 'attention') {
-      bodyBox = `<div class="note">⚠ ${esc(s.note || '正在等待你的确认或输入')}</div>`;
+      bodyBox = `<div class="note">⚠ ${esc(s.note || '正在等待你的确认或输入')}</div>`
+        + (canRemote() ? `<button class="review-ok" data-remote="${esc(s.id || '')}">去处理</button>` : '');
     } else if (s.status === 'done') {
       const doneAgo = now - (s.doneAt || s.updatedAt) > 90_000 ? `（${ago(s.doneAt || s.updatedAt)}完成）` : '';
       bodyBox = `<div class="action done-box">✓ 本轮已完成${doneAgo}${s.reply ? ' · ' + esc(s.reply) : '，可以回电脑验收了'}</div>
@@ -809,6 +810,8 @@ function showAlert(s, isPreview = false) {
   $('#alertSub').textContent = `${NAMES[s.source] || 'AI'}${s.model ? ' · ' + s.model : ''} · ${isPreview ? '提醒预览' : ago(s.updatedAt)}`;
   $('#alertMsg').textContent = s.note || '正在等待你的确认或输入，请回电脑处理。';
   $('#alertOpen').hidden = isPreview;
+  $('#alertRemote').hidden = isPreview || !canRemote();
+  $('#alertOpen').classList.toggle('ghost', !$('#alertRemote').hidden);
   $('#alertOverlay').hidden = false;
 }
 function hideAlert(remember = false) {
@@ -839,6 +842,10 @@ $('#alertOpen')?.addEventListener('click', () => {
   hideAlert(true);
   if (k) openDetail(k);
 });
+// 在 App 里、并且和电脑上的 Tengen 配对过：打开 App 内置的页面看完整内容。旧版 App 没有这个能力，不显示按钮
+function canRemote() { try { return !!window.AidNative?.isPaired?.(); } catch { return false; } }
+function openRemote(s) { window.AidNative.openRemote(settings.theme, String(s?.id || '')); }
+$('#alertRemote')?.addEventListener('click', () => { const s = alertSession; hideAlert(true); openRemote(s); });
 $('#alertDismiss')?.addEventListener('click', () => hideAlert(true));
 $('#alertOverlay')?.addEventListener('click', e => { if (e.target === $('#alertOverlay')) hideAlert(true); });
 $('#testAlert')?.addEventListener('click', () => {
@@ -1042,6 +1049,8 @@ function maybeRefreshDetail() {
   if (s && s.updatedAt !== detailUpdated) loadDetail(detailKey, true);
 }
 document.addEventListener('click', e => {
+  const remote = e.target.closest('[data-remote]');
+  if (remote) { openRemote({ id: remote.dataset.remote }); return; }
   const ok = e.target.closest('.review-ok');
   if (ok) { markReviewed(ok.dataset.review, Number(ok.dataset.done)); render(); return; }
   const card = e.target.closest('.session[data-key], .ov-sess[data-key]');
@@ -1405,6 +1414,7 @@ if (tokenFromHash || hashParams.has('admin')) {
   history.replaceState(null, '', location.pathname + (isAdmin ? '#admin' : ''));
 }
 let token = localStorage.getItem('aid_token');
+if (token) window.AidNative?.rememberToken?.(token);
 
 function setConn(kind, text) { $('#conn').className = 'conn ' + kind; $('#conn').title = text; }
 
@@ -1449,6 +1459,7 @@ $('#loginForm').onsubmit = e => {
   e.preventDefault();
   token = $('#tokenInput').value.trim();
   localStorage.setItem('aid_token', token);
+  window.AidNative?.rememberToken?.(token);
   $('#login').hidden = true;
   trendTried = 0; trendErr = '';
   connect();
