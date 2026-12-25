@@ -67,11 +67,25 @@ footer input { flex: 1; min-width: 0; height: 46px; padding: 0 14px; border: 1px
 button.hold { position: relative; overflow: hidden; width: 230px; touch-action: none; } button.hold i { position: absolute; inset: 0 auto 0 0; width: 0; background: rgba(0,0,0,.3); } button.hold span { position: relative; }
 footer .busy { display: flex; align-items: center; justify-content: center; gap: 11px; font-size: 15px; } footer .busy .spin { width: 18px; height: 18px; border-width: 2px; } footer .told { font-size: 15px; font-weight: 600; } footer .told.ok::before { content: "✓ "; color: var(--good); }
 header .stop { height: 32px; padding: 0 13px; font-size: 13px; margin-left: 12px; } header .stop.sure { background: var(--bad); color: #fff; border-color: transparent; } [data-theme=cyber] header .stop.sure { color: #0b0b12; }
+.talk { flex: 1; min-height: 0; display: grid; grid-template-columns: 204px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 12px; padding-bottom: 14px; } .talk.solo { grid-template-columns: minmax(0, 1fr); } .talk.solo .team { display: none; }
+.team { padding: 8px; display: flex; flex-direction: column; gap: 4px; } .team button { height: auto; min-height: 56px; padding: 8px 10px; display: flex; align-items: center; gap: 10px; text-align: left; background: none; color: var(--text); line-height: 1.35; } .team button[aria-pressed=true] { background: var(--in); }
+.team button > span { min-width: 0; } .team b, .team small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .team b { font-size: 14px; } .team small { font-size: 12.5px; font-weight: 400; } .team > p { margin-top: auto; padding: 6px 10px; font-size: 12.5px; color: var(--muted); }
+.s-working, .s-waiting { color: var(--live); } .s-needs_you { color: var(--warn); } .s-done { color: var(--good); } .s-error { color: var(--bad); } .s-stopped, .s-idle { color: var(--muted); }
+.chat { min-width: 0; min-height: 0; display: flex; flex-direction: column; } .chat .said { flex: 1; min-height: 0; padding: 14px 16px; display: flex; flex-direction: column; gap: 14px; }
+.round { display: flex; flex-direction: column; gap: 8px; flex: none; overflow-wrap: anywhere; } .you { align-self: flex-end; max-width: 88%; padding: 9px 13px; border-radius: var(--rb); background: var(--in); font-size: 14.5px; white-space: pre-wrap; user-select: text; -webkit-user-select: text; } .note.mine { align-self: flex-end; } .note { font-size: 12.5px; color: var(--muted); } .note.bad { color: var(--bad); }
+.fromlead { padding-left: 11px; border-left: 2px solid var(--border); font-size: 13px; color: var(--muted); white-space: pre-wrap; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; } .fromlead.all { display: block; }
+.ev { font-size: 13px; color: var(--muted); display: flex; min-width: 0; } .ev b { font-weight: 600; color: var(--text); white-space: nowrap; margin-right: 5px; } .ev i + b { margin-left: 5px; } .ev i.sp { margin-right: 6px; } .ev b.tight { margin-right: 0; } .ev span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; } .ev > i { font-style: normal; white-space: nowrap; }
+.live { display: flex; align-items: center; gap: 9px; font-size: 13px; color: var(--muted); min-width: 0; } .live .spin { width: 14px; height: 14px; border-width: 2px; flex: none; } .live span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.md { font-size: 14.5px; line-height: 1.6; user-select: text; -webkit-user-select: text; } .md > * { margin: 0 0 9px; } .md > :last-child { margin-bottom: 0; } .md h3, .md h4, .md h5, .md h6 { font-size: 15.5px; } .md ul, .md ol { padding-left: 21px; } .md code { font: 12.5px var(--mono); background: var(--in); padding: 1px 5px; border-radius: 5px; } .md pre { padding: 10px 13px; border-radius: var(--rb); background: var(--in); overflow-x: auto; } .md pre code { padding: 0; background: none; white-space: pre; } .md .url { color: var(--live); } .md .table { overflow-x: auto; } .md table { border-collapse: collapse; font-size: 13px; } .md th, .md td { padding: 5px 10px; border: 1px solid var(--border); text-align: left; } .md blockquote { padding-left: 11px; border-left: 2px solid var(--border); color: var(--muted); } .md hr { border: 0; border-top: 1px solid var(--border); }
+.strip { flex: none; display: flex; align-items: center; gap: 10px; padding: 7px 8px 7px 16px; border-top: 1px solid var(--border); font-size: 13.5px; } .strip p { flex: 1; min-width: 0; } .strip button { height: 36px; padding: 0 14px; font-size: 13.5px; } .strip.warn p { color: var(--warn); font-weight: 600; } .strip.bad p { color: var(--bad); }
+.names { flex: none; display: flex; gap: 8px; padding: 8px 10px 0; overflow-x: auto; } .names button { height: 36px; padding: 0 14px; font-size: 13.5px; }
+.say { flex: none; padding: 8px 10px 10px; display: flex; gap: 8px; border-top: 1px solid var(--border); } .names + .say, .strip + .say { border-top: 0; } .say input { flex: 1; min-width: 0; height: 46px; padding: 0 14px; border: 1px solid var(--border); border-radius: var(--rb); background: var(--in); color: var(--text); font: inherit; font-size: 15px; outline: 0; user-select: text; -webkit-user-select: text; } .say input:focus { border-color: var(--live); } .say input::placeholder { color: var(--muted); opacity: 1; } .say button { padding: 0 16px; } .say .sure { background: var(--bad); color: #fff; } [data-theme=cyber] .say .sure { color: #0b0b12; }
+[data-theme=farm] .say button:disabled { opacity: 1; background: #cdbb8d; color: #6b553a; } @media (max-height: 250px) { body.typing header, body.typing .team, body.typing .names { display: none; } body.typing .talk { grid-template-columns: minmax(0, 1fr); padding: 6px 0; } .chat .said { padding: 8px 14px; } }
 [data-theme=farm] footer button:disabled { opacity: 1; background: #cdbb8d; color: #6b553a; } [data-theme=farm] footer .told.ok::before { color: #b6f27c; }
 .row { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
 .spin { width: 26px; height: 26px; border: 3px solid var(--border); border-top-color: var(--live); border-radius: 50%; animation: spin .9s linear infinite; } @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spin { animation-duration: 3s; } }
-@media (orientation: portrait) { .two { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); } .grid { grid-template-columns: minmax(0, 1fr); } }
+@media (orientation: portrait) { .talk { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); } .team { flex-direction: row; overflow-x: auto; } .team > p { display: none; } .two { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); } .grid { grid-template-columns: minmax(0, 1fr); } }
 </style>
 </head>
 <body>
@@ -84,6 +98,133 @@ header .stop { height: 32px; padding: 0 13px; font-size: 13px; margin-left: 12px
 </header>
 <main id="main"></main>
 <footer id="foot" class="sky" hidden></footer>
+<script>
+'use strict';
+// 从 tengen 仓库的 web/markdown.js 复制，只去掉了 export（内置页面用普通脚本）
+// A small Markdown renderer for agent answers. It builds DOM nodes with the h
+// it is given and never touches HTML, so nothing an agent writes can run.
+
+const INLINE = new RegExp([
+  /(?<tick>`+)(?<code>[\s\S]*?[^`])\k<tick>(?!`)/,
+  /!?\[(?<label>[^\]]*)\]\((?<url>[^)\s]+)(?:\s+"[^"]*")?\)/,
+  /\*\*(?<bold>\S(?:[\s\S]*?\S)?)\*\*/,
+  /(?<![*\w])\*(?<em>[^*\s](?:[^*]*[^*\s])?)\*(?!\w)/,
+  /(?<!\w)_(?<em2>[^_\s](?:[^_]*[^_\s])?)_(?!\w)/,
+  /~~(?<del>.+?)~~/,
+  /(?<bare>https?:\/\/[^\s<>()`"'，。；：！？）】」]*[^\s<>()`"'，。；：！？）】」.,;:!?*])/,
+].map((r) => r.source).join('|'), 'g');
+
+const ITEM = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/;
+const FENCE = /^\s*(`{3,}|~{3,})/;
+const HEAD = /^ {0,3}(#{1,6})\s+(.+?)\s*#*$/;
+const RULE = /^ {0,3}([-*_])(\s*\1){2,}\s*$/;
+const DIVIDER = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+const indentOf = (s) => s.match(/^\s*/)[0].replace(/\t/g, '    ').length;
+
+function markdown(text, h) {
+  const link = (url, kids) => (/^https?:\/\//i.test(url)
+    ? h('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, kids)
+    : h('code', {}, kids)); // agents link to local files, which a page cannot open
+
+  function inline(s) {
+    const out = [];
+    let at = 0;
+    for (const m of s.matchAll(INLINE)) {
+      const g = m.groups;
+      out.push(s.slice(at, m.index));
+      at = m.index + m[0].length;
+      if (g.code != null) out.push(h('code', {}, g.code.replace(/^ (.+) $/, '$1')));
+      else if (g.url != null) out.push(link(g.url, g.label || g.url));
+      else if (g.bold != null) out.push(h('strong', {}, inline(g.bold)));
+      else if (g.em != null || g.em2 != null) out.push(h('em', {}, inline(g.em ?? g.em2)));
+      else if (g.del != null) out.push(h('del', {}, inline(g.del)));
+      else out.push(link(g.bare, g.bare));
+    }
+    out.push(s.slice(at));
+    return out.filter((x) => x !== '');
+  }
+
+  const cells = (row) => row.trim().replace(/^\||\|$/g, '').split(/(?<!\\)\|/).map((c) => inline(c.trim().replace(/\\\|/g, '|')));
+
+  function list(lines, from) {
+    const [, , mark] = lines[from].match(ITEM);
+    const base = indentOf(lines[from]);
+    const ordered = /\d/.test(mark);
+    const items = [];
+    let i = from;
+    while (i < lines.length) {
+      const m = lines[i].match(ITEM);
+      if (!m || indentOf(lines[i]) > base + 1 || indentOf(lines[i]) < base || /\d/.test(m[2]) !== ordered) break;
+      const body = [m[3].replace(/^\[ \]\s/, '☐ ').replace(/^\[[xX]\]\s/, '☑ ')];
+      for (i++; i < lines.length; i++) {
+        const next = lines[i + 1];
+        if (!lines[i].trim()) {
+          if (next == null || !next.trim() || indentOf(next) <= base) break;
+          body.push('');
+        } else if (indentOf(lines[i]) > base + 1) body.push(lines[i].replace(/\t/g, '    ').slice(base + 2));
+        else if (ITEM.test(lines[i]) || FENCE.test(lines[i]) || HEAD.test(lines[i])) break;
+        else body.push(lines[i].trim());
+      }
+      const kids = blocks(body);
+      items.push(h('li', {}, kids[0]?.tagName === 'P' ? [[...kids[0].childNodes], kids.slice(1)] : kids));
+      if (!lines[i]?.trim() && lines[i + 1] && ITEM.test(lines[i + 1])) i++; // a blank line between items
+    }
+    return [h(ordered ? 'ol' : 'ul', ordered ? { start: parseInt(mark, 10) } : {}, items), i];
+  }
+
+  function blocks(lines) {
+    const out = [];
+    let para = [];
+    const flush = () => {
+      if (para.length) out.push(h('p', {}, para.flatMap((l, i) => (i ? [h('br'), ...inline(l)] : inline(l)))));
+      para = [];
+    };
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      const fence = line.match(FENCE);
+      if (fence) {
+        flush();
+        const code = [];
+        const drop = indentOf(line);
+        for (i++; i < lines.length && !(lines[i].trim().startsWith(fence[1]) && !lines[i].trim().slice(fence[1].length).trim()); i++) {
+          code.push(lines[i].slice(Math.min(drop, indentOf(lines[i]))));
+        }
+        out.push(h('pre', {}, h('code', {}, code.join('\n'))));
+      } else if (!line.trim()) flush();
+      else if (HEAD.test(line)) {
+        flush();
+        const [, marks, title] = line.match(HEAD);
+        out.push(h('h' + Math.min(marks.length + 2, 6), {}, inline(title)));
+      } else if (RULE.test(line)) { flush(); out.push(h('hr')); }
+      else if (/^\s*>/.test(line)) {
+        flush();
+        const quote = [];
+        for (; i < lines.length && /^\s*>/.test(lines[i]); i++) quote.push(lines[i].replace(/^\s*> ?/, ''));
+        i--;
+        out.push(h('blockquote', {}, blocks(quote)));
+      } else if (line.includes('|') && lines[i + 1]?.includes('-') && DIVIDER.test(lines[i + 1])) {
+        flush();
+        const head = cells(line);
+        const rows = [];
+        for (i += 2; i < lines.length && lines[i].includes('|') && lines[i].trim(); i++) rows.push(cells(lines[i]));
+        i--;
+        out.push(h('div', { className: 'table' }, h('table', {},
+          h('thead', {}, h('tr', {}, head.map((c) => h('th', {}, c)))),
+          h('tbody', {}, rows.map((r) => h('tr', {}, head.map((_, n) => h('td', {}, r[n] || []))))))));
+      } else if (ITEM.test(line)) {
+        flush();
+        const [el, next] = list(lines, i);
+        out.push(el);
+        i = next - 1;
+      } else para.push(line.trim());
+    }
+    flush();
+    return out;
+  }
+
+  return h('div', { className: 'md' }, blocks(String(text).replace(/\r\n?/g, '\n').split('\n')));
+}
+</script>
 <script>
 'use strict';
 const $ = id => document.getElementById(id);
@@ -150,8 +291,10 @@ const FAILED = {
   'other-server': '这个二维码是另一个看板的。先在看板里换成那个服务器，再扫一次。',
 };
 
+let talking = false, fromTalk = false; // 正在看对话；从对话里点进来处理的，返回时回到对话
 function draw() {
   const s = state; if (!s) return;
+  if (talking && s.view === 'list') { drawTalk(s); return; }
   const list = s.view === 'list' ? s.items || [] : [];
   // 刚回应过的那件会从清单里消失，但要留在画面上，直到你看到结果
   // asked：点了但 App 还没把它报回来，这时收到的别的更新不能把它冲掉
@@ -222,6 +365,7 @@ function foot(x, s, list) {
     const more = list.some(y => y.id !== x.id), stays = !a.ok && list.some(y => y.id === x.id);
     out = [h('p', { className: 'told' + (a.ok ? ' ok' : ''), role: 'status' }, a.ok ? DID[a.do] : a.why === 'failed' ? '电脑上没有成功：' + a.detail : NOT[a.why] || PROBLEMS[a.why] || '没有发出去，请再试一次。'),
       a.why === 'timeout' ? h('button', { className: 'ghost', onclick: () => call('again') }, '再问一次') : '',
+      a.ok && window.openTalk ? h('button', { className: 'ghost', onclick: () => openTalk(x.card) }, x.lead || x.who ? '看负责人' : '看对话') : '',
       stays ? h('button', { onclick: seen }, '知道了') : more ? [back(true), h('button', { onclick: seen }, '看下一件')] : back()];
   } else if (!s.online) out = [note(PROBLEMS[s.why] || '电脑可能在休眠，或 Tengen 没有打开。'), back()];
   else if (!s.acts) out = [note('电脑上关掉了手机回应，现在只能看。'), back()];
@@ -246,10 +390,190 @@ $('stop').onclick = () => {
 };
 const step = n => { const list = state?.items || [], i = list.findIndex(x => x.id === at) + n; if (list[i]) { at = list[i].id; draw(); } };
 $('prev').onclick = () => step(-1); $('next').onclick = () => step(1);
-$('back').onclick = () => call('close');
+$('back').onclick = () => { if (fromTalk && !talking && state?.view === 'list') openTalk(card); else call('close'); };
 window.onRemote = s => { state = s; draw(); };
-window.onOpen = o => { theme = /^\w+$/.test(o.theme || '') ? o.theme : 'night'; card = o.card || ''; at = ''; held = null; asked = false; document.documentElement.dataset.theme = theme; draw(); };
-call('ready');
+window.onOpen = o => { theme = /^\w+$/.test(o.theme || '') ? o.theme : 'night'; card = o.card || ''; at = ''; held = null; asked = false; talking = false; fromTalk = false; document.documentElement.dataset.theme = theme; if (o.talk && card) openTalk(card); else { call('talk', { card: '', who: '' }); draw(); } };
 </script>
+<script>
+'use strict';
+// 对话窗口：看最近说了什么，跟负责人或帮手说话，同意计划。
+// 用 remote.html 里的 h、call、avatar、NOT 等；内容同样只用 textContent 放进页面
+
+const STATES = { working: '正在工作', waiting: '等待中', needs_you: '等你处理', done: '已完成', error: '出错了', stopped: '已停下', idle: '空闲' };
+const drafted = new Map();                     // 每个人没发出去的话
+let whom = '', box = null, mineSaid = null, stopping = 0, picking = false, crewWas = '', stripWas = '', stopNote = '';
+
+function openTalk(to) {
+  talking = true; card = to; whom = ''; box = null; held = null; asked = false; mineSaid = null; drawn = footed = ''; stopNote = '';
+  call('seen'); call('talk', { card, who: '' }); draw();
+}
+function toItems(x) {
+  talking = false; fromTalk = true; box = null; at = x.id; card = x.card; drawn = footed = '';
+  document.body.classList.remove('typing'); call('seen'); call('talk', { card: '', who: '' }); draw();
+}
+const nameOf = (t, m) => m.name || (m.lead ? '负责人' : NAMES[m.agent] || 'AI');
+const theOne = t => t.crew.find(m => m.id === t.who) || t.crew[0];
+const span = ms => { const s = Math.round(ms / 1000); return s < 60 ? `${s} 秒` : s < 3600 ? `${Math.floor(s / 60)} 分${s % 60 ? ` ${s % 60} 秒` : ''}` : `${Math.floor(s / 3600)} 小时 ${Math.floor(s % 3600 / 60)} 分`; };
+const count = n => n < 1000 ? String(n) : n < 1e6 ? `${Math.round(n / 1000)}k` : `${(n / 1e6).toFixed(1)}M`;
+// 页面里打不开网址，所以链接只显示成文字
+const md = text => markdown(text, (tag, props, ...kids) => tag === 'a' ? h('span', { className: 'url' }, ...kids.flat(9)) : h(tag, props || {}, ...kids.flat(9)));
+
+function eventRow(e) {
+  const [a, b] = ({
+    start: ['启动', ''], ask: ['', '提问：'], reply: ['回复', '：'], more: ['追加给', '：'], tell: ['告诉', '：'], done: ['', '交回结果：'], failed: ['', '没有做完：'], merge: ['取回', '的文件'], stop: ['叫停了', ''],
+    you: ['你对', '说：'], 'you-reply': ['你答', '：'], 'you-more': ['你让', '接着做：'],
+  })[e.kind] || [{ allow: '你允许了', always: '你以后都允许', deny: '你拒绝了', answer: '你回答了', 'lead-allow': '负责人允许了', 'lead-deny': '负责人拒绝了', check: '检查没有通过，已退回去改：', record: '写好了项目记录：' }[e.kind] || '', ''];
+  if (!e.who && ['you', 'you-reply', 'you-more'].includes(e.kind)) return h('p', { className: 'you' }, e.text);
+  if (!e.who && ['tell', 'reply', 'more'].includes(e.kind)) return h('p', { className: 'fromlead' }, '负责人：' + e.text);
+  if (!e.who && e.kind === 'ask') return h('p', { className: 'ev' }, h('i', {}, '问负责人：'), h('span', {}, e.text));
+  return h('p', { className: 'ev' }, a ? h('i', { className: e.who || /：$/.test(a) ? '' : 'sp' }, a) : '', e.who ? h('b', { className: /^：/.test(b) ? 'tight' : '' }, e.who) : '', b ? h('i', {}, b) : '', e.kind === 'merge' ? '' : h('span', {}, e.text || ''));
+}
+function roundOf(r, state) {
+  const bad = { failed: '出错了，没有做完。', limit: '额度用完了，没有做完。', unfinished: '它停在这里，还没有给出最终答复。', halted: '你停止了这次回答。' }[r.state];
+  return h('section', { className: 'round' },
+    r.from === 'lead' ? h('p', { className: 'fromlead', onclick: e => e.currentTarget.classList.toggle('all') }, '负责人交给它的活：' + r.ask) : r.from === 'tengen' ? '' : r.ask ? h('p', { className: 'you' }, r.ask) : '',
+    !r.live && r.steps ? h('p', { className: 'note' }, [r.end > r.start && r.start ? '用时 ' + span(r.end - r.start) : '', `${r.steps} 步`].filter(Boolean).join(' · ')) : '',
+    (r.events || []).map(eventRow),
+    r.answer ? md(r.answer) : '', r.cut ? h('p', { className: 'note' }, '后面还有，请在电脑上看。') : '',
+    r.live ? h('p', { className: 'live' }, state === 'needs_you' ? '' : h('i', { className: 'spin' }), h('span', {}, STATES[state] + (r.steps ? ` · ${r.steps} 步` : '') + (r.now && state === 'working' ? ' · ' + r.now : ''))) : '',
+    bad ? h('p', { className: 'note' + (r.state === 'failed' || r.state === 'limit' ? ' bad' : '') }, bad) : '');
+}
+
+function build() {
+  const input = h('input', { type: 'text', maxLength: 2000, autocomplete: 'off', enterKeyHint: 'send' });
+  box = { nav: h('nav', { className: 'card team scroll', ariaLabel: '团队' }), said: h('div', { className: 'said scroll' }), strip: h('div'), names: h('div', { className: 'names', hidden: true }), input,
+    at: h('button', { className: 'ghost', ariaLabel: '点名帮手' }, '@'), stop: h('button', { className: 'ghost' }, '停止'), send: h('button', {}, '发送'), rounds: new Map(), who: null };
+  input.oninput = () => { drafted.set(box.who, input.value); drawInput(); drawStrip(state, state.talk); };
+  input.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); if (!box.send.disabled) sayIt(); } };
+  input.onfocus = () => { document.body.classList.add('typing'); setTimeout(() => { if (box) box.said.scrollTop = 1e9; }, 350); };
+  input.onblur = () => document.body.classList.remove('typing');
+  box.send.onclick = sayIt;
+  box.at.onclick = () => { picking = !picking; drawInput(); };
+  box.stop.onclick = () => {
+    if (!stopping) { stopping = setTimeout(() => { stopping = 0; drawInput(); }, 3000); drawInput(); return; }
+    clearTimeout(stopping); stopping = 0; if (free()) doIt('stop', {}); drawInput();
+  };
+  box.el = h('div', { className: 'talk' }, box.nav, h('section', { className: 'card chat' }, box.said, box.strip, box.names, h('div', { className: 'say' }, box.at, input, box.stop, box.send)));
+  crewWas = stripWas = ''; picking = false;
+  return box.el;
+}
+const free = () => !state.act && !asked;
+function doIt(what, more) { asked = true; stopNote = ''; call('act', { do: what, card, who: state.talk.who, item: '', options: [], text: '', ...more }); draw(); }
+
+// “@名字 说的话”直接送给那个帮手，负责人也会知道
+function addressed(text) {
+  const t = state.talk;
+  if (text.startsWith('@') && t.who === t.crew[0].id) for (const m of t.crew.slice(1).filter(m => m.name).sort((a, b) => b.name.length - a.name.length)) {
+    const rest = text.slice(1 + m.name.length);
+    if (text.startsWith('@' + m.name) && /^[\s，,：:]/.test(rest)) return [m, rest.replace(/^[\s，,：:]+/, '')];
+  }
+  return [theOne(t), text];
+}
+const order = text => /^[/!&]/.test(text);
+function sayIt() {
+  const [m, text] = addressed(box.input.value.trim()); if (!text || !free() || order(text)) return;
+  mineSaid = { who: state.talk.who, to: m.id === state.talk.who ? '' : m.name, text, raw: box.input.value, at: Date.now(), ok: false };
+  drafted.delete(box.who); box.input.value = ''; picking = false;
+  doIt('say', { who: m.id, text }); box.said.scrollTop = 1e9;
+}
+const WHYNOT = {
+  first: '它在等你处理别的事，先处理完再说。', busy: '它正在整理上下文，过一会儿再发。', queue: '上一句还在排队，等它读到再发。', gone: '这个对话已经不在了。', command: '以 / 或 ! 开头的是命令，请回电脑上用。', long: '太长了，请分几次发。',
+  changed: '计划刚刚变了，没有开始。请看最新的再决定。', late: '这次操作过期了，没有发出。请再试一次。', off: '电脑上关掉了手机回应，没有发出。', nolock: '这台手机配对时没有设锁屏，不能发消息。设好锁屏后请重新配对。',
+  lock: '电脑没有认可这次验证，没有发出。请重新配对。', timeout: '没有收到电脑的回应，不确定有没有送到。',
+};
+function done() { // 用户看过失败的原因了
+  if (mineSaid && !box.input.value) { box.input.value = mineSaid.raw; drafted.set(box.who, mineSaid.raw); }
+  mineSaid = null; asked = false; call('seen');
+}
+
+function drawTalk(s) {
+  const t = s.talk && s.talk.card === card ? s.talk : null, a = s.act;
+  if (a) asked = false;
+  if (a && a.state === 'done' && a.ok) {
+    if (a.do === 'say' && mineSaid) { mineSaid.ok = true; mineSaid.queued = a.detail === 'queued'; mineSaid.at = Date.now(); }
+    if (a.do === 'stop') { stopNote = '已经停下。想继续就直接说。'; setTimeout(() => { stopNote = ''; draw(); }, 6000); }
+    s.act = null; call('seen');
+  }
+  $('foot').hidden = true; $('stop').hidden = true; $('steps').hidden = true; $('state').hidden = false;
+  $('dot').className = 'dot' + (s.online ? '' : ' off'); $('online').textContent = s.online ? '电脑在线' : '电脑不在线';
+  $('title').textContent = t && !t.gone ? nameOf(t, theOne(t)) : '对话'; $('proj').textContent = t ? [t.project, t.name].filter(Boolean).join(' · ') : '';
+  if (!t || t.gone || !t.crew.length) {
+    const sig = JSON.stringify([!!t, s.online, s.why]); box = null; if (sig === drawn) return; drawn = sig;
+    $('main').replaceChildren(!s.online ? middle('电脑不在线', PROBLEMS[s.why] || '电脑可能在休眠，或 Tengen 没有打开。连上后会自动显示。', buttons(['返回看板', () => call('close')]))
+      : t ? middle('找不到这个对话', '它可能已经归档或删除了。', buttons(['返回看板', () => call('close')])) : middle('', '正在从电脑取内容…', h('div', { className: 'spin' })));
+    return;
+  }
+  if (!box) { $('main').replaceChildren(build()); drawn = 'talk'; }
+  const crewSig = JSON.stringify([t.crew, t.who, whom, t.tokens, theme]);
+  if (crewSig !== crewWas) {
+    crewWas = crewSig;
+    box.el.classList.toggle('solo', t.crew.length < 2);
+    box.nav.replaceChildren(...t.crew.map(m => { const b = h('button', { onclick: () => { if (whom === m.id) return; whom = m.id; crewWas = ''; call('talk', { card, who: m.id }); draw(); } }, avatar(m.agent, 34), h('span', {}, h('b', {}, nameOf(t, m)), h('small', { className: 's-' + m.state }, STATES[m.state] || ''))); b.setAttribute('aria-pressed', m.id === (whom || t.who)); return b; }),
+      t.tokens ? h('p', {}, count(t.tokens) + ' token') : '');
+  }
+  if (box.who !== t.who) { // 换了看谁
+    box.who = t.who; box.rounds.clear(); box.said.replaceChildren(); box.input.value = drafted.get(t.who) || ''; picking = false; box.fresh = true;
+  }
+  const near = box.fresh || box.said.scrollHeight - box.said.scrollTop - box.said.clientHeight < 60;
+  drawSaid(s, t); drawStrip(s, t); drawInput();
+  if (near) box.said.scrollTop = 1e9; // 提示条会占掉一截，等它画好再滚到底
+}
+
+function drawSaid(s, t) {
+  const me = theOne(t), kids = [];
+  if (mineSaid?.ok && (t.queued || Date.now() - mineSaid.at > 20_000 || t.rounds.some(r => (r.ask || '').startsWith(mineSaid.text.slice(0, 200)) || (r.events || []).some(e => e.kind.startsWith('you') && e.text.startsWith(mineSaid.text.slice(0, 200)))))) mineSaid = null;
+  if (t.more) kids.push(['more', '', () => h('p', { className: 'note' }, '只显示最近的，更早的请在电脑上看。')]);
+  if (t.mute) kids.push(['mute', '', () => h('p', { className: 'note' }, '这里读不到它说过的话，但可以跟它说。')]);
+  t.rounds.forEach((r, i) => kids.push([`${r.start || 0}/${r.start ? '' : i}/${r.from || ''}`, JSON.stringify([r, r.live && me.state]), () => roundOf(r, me.state)]));
+  if (t.queued) kids.push(['queued', t.queued + t.bad, () => h('section', { className: 'round' }, h('p', { className: 'you' }, t.queued), h('p', { className: 'note mine' + (t.bad ? ' bad' : '') }, t.bad ? '没有送出去，请回电脑上看。' : '在排队，它做完手上的事就会收到'))]);
+  if (mineSaid && mineSaid.who === t.who) {
+    const note = mineSaid.ok ? '已送到' : s.act?.state === 'auth' ? '请验证指纹或锁屏密码…' : s.act?.state === 'done' ? '没有送到' : '正在送到电脑…';
+    kids.push(['mine', note + mineSaid.at, () => h('section', { className: 'round' }, h('p', { className: 'you' }, (mineSaid.to ? `@${mineSaid.to} ` : '') + mineSaid.text), h('p', { className: 'note mine', role: 'status' }, note))]);
+  }
+  // 没变的不重画，正在选中的文字和展开的内容不会丢
+  const was = box.rounds, now = new Map(), els = kids.map(([k, sig, make]) => { while (now.has(k)) k += '+'; const old = was.get(k), x = old?.sig === sig ? old : { sig, el: make() }; now.set(k, x); return x.el; });
+  box.rounds = now;
+  els.forEach((el, i) => { if (box.said.children[i] !== el) box.said.insertBefore(el, box.said.children[i] || null); });
+  while (box.said.children.length > els.length) box.said.lastChild.remove();
+  box.fresh = false;
+}
+
+function drawStrip(s, t) {
+  const a = s.act, todo = (s.items || []).filter(x => x.card === t.crew[0].id || x.card === card), can = s.acts && s.online && s.lock, cmd = can && order(addressed(box.input.value.trim())[1]), failed = a?.state === 'done' && !a.ok;
+  const sig = JSON.stringify([a, todo.map(x => x.id), t.plan, t.long, s.online, s.acts, s.lock, s.why, stopNote, asked, cmd]);
+  if (sig === stripWas) return; stripWas = sig;
+  let cls = '', out = [];
+  if (failed) {
+    cls = 'bad'; out = [h('p', { role: 'status' }, a.why === 'failed' ? '电脑上没有成功：' + a.detail : WHYNOT[a.why] || NOT[a.why] || PROBLEMS[a.why] || '没有发出去，请再试一次。'),
+      a.why === 'timeout' ? h('button', { className: 'ghost', onclick: () => call('again') }, '再问一次') : '', h('button', { className: 'ghost', onclick: () => { done(); } }, '知道了')];
+  } else if (!s.online) out = [h('p', {}, PROBLEMS[s.why] || '电脑不在线，可能在休眠，或 Tengen 没有打开。')];
+  else if (cmd && !a) out = [h('p', { role: 'status' }, WHYNOT.command)];
+  else if (a && a.do !== 'say') out = [h('p', { role: 'status' }, a.state === 'auth' ? '请验证指纹或锁屏密码…' : '已发送，等电脑确认…')];
+  else if (todo.length) { cls = 'warn'; out = [h('p', {}, todo.length > 1 ? `有 ${todo.length} 件事等你处理` : what(todo[0])[0]), h('button', { onclick: () => toItems(todo[0]) }, '去处理')]; }
+  else if (!s.acts) out = [h('p', {}, '电脑上关掉了手机回应，现在只能看。')];
+  else if (!s.lock) out = [h('p', {}, WHYNOT.nolock)];
+  else if (t.plan) out = [h('p', {}, '计划做好了，同意后它才开始动手。想先改，就在下面说。'), h('button', { disabled: !can || !!a, onclick: () => { if (free()) doIt('go', { item: t.plan }); } }, '同意，开始做')];
+  else if (t.long) out = [h('p', {}, '计划太长，这里没有显示完整，请回电脑上同意。')];
+  else if (stopNote) out = [h('p', { role: 'status' }, stopNote)];
+  const el = h('div', { className: out.length ? 'strip ' + cls : '' }, out); el.hidden = !out.length;
+  box.strip.replaceWith(el); box.strip = el;
+}
+
+function drawInput() {
+  if (!box || !state?.talk) return;
+  const s = state, t = s.talk, me = theOne(t), can = s.acts && s.online && s.lock, helpers = t.crew.slice(1).filter(m => m.name), first = me.id === t.crew[0].id, text = box.input.value.trim();
+  box.input.disabled = !can;
+  box.input.placeholder = !can ? '现在不能发消息' : first ? (me.lead ? '对负责人说' : '对它说') : `对“${me.name}”说，负责人也会知道`; box.input.ariaLabel = box.input.placeholder;
+  box.at.hidden = !first || !helpers.length; box.at.disabled = !can;
+  box.stop.hidden = !t.busy || !s.acts; box.stop.disabled = !s.online || !free(); box.stop.textContent = stopping ? '确定停止？' : '停止'; box.stop.classList.toggle('sure', !!stopping);
+  box.send.disabled = !can || !free() || !text || order(addressed(text)[1]);
+  box.names.hidden = !picking || box.at.hidden;
+  if (picking) box.names.replaceChildren(...helpers.map(m => h('button', { className: 'ghost', onclick: () => {
+    box.input.value = `@${m.name} ` + addressed(box.input.value)[1].replace(/^@\S*\s*/, ''); drafted.set(box.who, box.input.value); picking = false; drawInput(); box.input.focus();
+  } }, '@' + m.name)));
+}
+window.openTalk = openTalk;
+</script>
+<script>call('ready');</script>
 </body>
 </html>

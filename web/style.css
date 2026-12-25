@@ -533,5 +533,6 @@ html.stale .ov-provider, html.stale .us-card { filter: grayscale(.75); opacity: 
 .team-facts b { color: var(--text); font-weight: 600; } .team-facts .ok { color: var(--good); } .team-facts .bad { color: var(--critical); }
 
 /* 待验收：「已看过」按钮 */
+.s-acts { display: flex; flex-wrap: wrap; gap: 8px; }
 .session .review-ok { margin-top: 6px; padding: .3em .9em; font-size: .8em; align-self: flex-start; }
 .ov-more { padding: 2px 4px; }

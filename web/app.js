@@ -722,6 +722,7 @@ function reviewSounds(list) {
   if (play && !isNightTime()) playDoneTone();
 }
 
+const talkButton = s => (canTalk(s) ? `<button class="ghost review-ok" data-talk="${esc(s.id)}">${s.tengen.lead ? '和负责人说话' : '和它说话'}</button>` : '');
 function renderSessions() {
   const list = visibleSessions();
   const now = serverNow();
@@ -736,11 +737,11 @@ function renderSessions() {
     let bodyBox = '';
     if (s.status === 'attention') {
       bodyBox = `<div class="note">⚠ ${esc(s.note || '正在等待你的确认或输入')}</div>`
-        + (canRemote() ? `<button class="review-ok" data-remote="${esc(s.id || '')}">去处理</button>` : '');
+        + `<div class="s-acts">${canRemote() ? `<button class="review-ok" data-remote="${esc(s.id || '')}">去处理</button>` : ''}${talkButton(s)}</div>`;
     } else if (s.status === 'done') {
       const doneAgo = now - (s.doneAt || s.updatedAt) > 90_000 ? `（${ago(s.doneAt || s.updatedAt)}完成）` : '';
       bodyBox = `<div class="action done-box">✓ 本轮已完成${doneAgo}${s.reply ? ' · ' + esc(s.reply) : '，可以回电脑验收了'}</div>
-        <button class="ghost review-ok" data-review="${esc(s.key)}" data-done="${s.doneAt || s.updatedAt}">已看过</button>`;
+        <div class="s-acts"><button class="ghost review-ok" data-review="${esc(s.key)}" data-done="${s.doneAt || s.updatedAt}">已看过</button>${talkButton(s)}</div>`;
     } else if (stalled) {
       bodyBox = `<div class="action stalled">⏳ 已超过 2 分钟无新动作，可能卡住或等你操作</div>`;
     } else if (isToolRunning(s) && s.toolStartedAt && now - s.toolStartedAt > 60_000) {
@@ -749,6 +750,7 @@ function renderSessions() {
     } else {
       bodyBox = `<div class="action">${s.action ? '⚙ ' + esc(s.action) : (s.tool ? '⚙ ' + esc(s.tool) : '💭 思考方案中…')}</div>`;
     }
+    if (!['attention', 'done'].includes(s.status)) bodyBox += talkButton(s);
     const ctx = s.contextPct != null
       ? `<div class="ctx-bar ${s.contextPct >= 80 ? 'warn' : ''}"><span>上下文 ${Math.round(s.contextPct)}%</span>
           <div class="track"><div class="fill" style="width:${Math.min(100, s.contextPct)}%"></div></div></div>` : '';
@@ -844,6 +846,8 @@ $('#alertOpen')?.addEventListener('click', () => {
 });
 // 在 App 里、并且和电脑上的 Tengen 配对过：打开 App 内置的页面看完整内容。旧版 App 没有这个能力，不显示按钮
 function canRemote() { try { return !!window.AidNative?.isPaired?.(); } catch { return false; } }
+// 看对话、和负责人说话。上一版 App 只有「去处理」
+function canTalk(s) { return !!s.tengen && !!s.id && canRemote() && !!window.AidNative.openTalk; }
 function openRemote(s) { window.AidNative.openRemote(settings.theme, String(s?.id || '')); }
 $('#alertRemote')?.addEventListener('click', () => { const s = alertSession; hideAlert(true); openRemote(s); });
 $('#alertDismiss')?.addEventListener('click', () => hideAlert(true));
@@ -1051,6 +1055,8 @@ function maybeRefreshDetail() {
 document.addEventListener('click', e => {
   const remote = e.target.closest('[data-remote]');
   if (remote) { openRemote({ id: remote.dataset.remote }); return; }
+  const talk = e.target.closest('[data-talk]');
+  if (talk) { window.AidNative.openTalk(settings.theme, talk.dataset.talk); return; }
   const ok = e.target.closest('.review-ok');
   if (ok) { markReviewed(ok.dataset.review, Number(ok.dataset.done)); render(); return; }
   const card = e.target.closest('.session[data-key], .ov-sess[data-key]');

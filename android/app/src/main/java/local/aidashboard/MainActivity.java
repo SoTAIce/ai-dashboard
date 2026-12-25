@@ -115,18 +115,19 @@ public class MainActivity extends Activity {
             showSetup("请先连接看板，再扫一次电脑上的配对码");
             return true;
         }
-        openRemote(null, null, u.toString());
+        openRemote(null, null, false, u.toString());
         return web.getUrl() != null; // App 是被扫码打开的，还要把看板也打开，回来时才有东西看
     }
 
     /** 打开内置页面。看板网页只能做到这一步：它拿不到配对密钥，也看不到里面的内容 */
-    private void openRemote(String theme, String card, String link) {
+    private void openRemote(String theme, String card, boolean talk, String link) {
         if (theme != null) prefs.edit().putString(KEY_THEME, theme).apply();
         startActivity(new Intent(this, RemoteActivity.class)
                 .putExtra(RemoteActivity.SERVER, prefs.getString(KEY_SERVER, ""))
                 .putExtra(RemoteActivity.TOKEN, viewToken())
                 .putExtra(RemoteActivity.THEME, prefs.getString(KEY_THEME, "night"))
                 .putExtra(RemoteActivity.CARD, card)
+                .putExtra(RemoteActivity.TALK, talk)
                 .putExtra(RemoteActivity.LINK, link));
     }
 
@@ -389,9 +390,15 @@ public class MainActivity extends Activity {
 
         /** 打开内置页面，看等你处理的事。card 是看板上那张卡片的编号 */
         @JavascriptInterface
-        public void openRemote(final String theme, final String card) {
+        public void openRemote(final String theme, final String card) { open(theme, card, false); }
+
+        /** 打开内置页面，看这张卡片的对话、和它说话 */
+        @JavascriptInterface
+        public void openTalk(final String theme, final String card) { open(theme, card, true); }
+
+        private void open(String theme, String card, final boolean talk) {
             final String t = theme != null && theme.matches("\\w{1,20}") ? theme : "night", c = card != null && card.matches("[\\w-]{1,80}") ? card : "";
-            runOnUiThread(() -> MainActivity.this.openRemote(t, c, null));
+            runOnUiThread(() -> MainActivity.this.openRemote(t, c, talk && !c.isEmpty(), null));
         }
 
         /** 测试能不能连上服务器、口令对不对；结果通过 window.onTestResult(结果) 回调 */

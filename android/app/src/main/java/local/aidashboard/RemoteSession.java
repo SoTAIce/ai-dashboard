@@ -62,6 +62,8 @@ final class RemoteSession {
     private JSONArray items = new JSONArray();
     private final java.util.Map<String, String> raws = new java.util.HashMap<>(); // 每件事收到时的原文，回应时算摘要
     private boolean watched, online, acts, lock;
+    private String talkCard = "", talkWho = "";  // 正在看哪个对话、里面的谁；空的就不要对话
+    private JSONObject talk;
     private JSONObject act;                    // 正在做的事：{ id, do, item, card, options, text, state, ok, why, detail }
     private String problem = "";
     private volatile int run;                  // 变了，之前的线程就停
@@ -124,6 +126,7 @@ final class RemoteSession {
         run++;
         items = new JSONArray();
         raws.clear();
+        talk = null;
         act = null;
         watched = false;
         mark = "";
@@ -154,7 +157,7 @@ final class RemoteSession {
     private synchronized void showList() {
         if (paired == null) return;
         try {
-            say("list", problem, new JSONObject().put("pc", paired.optString("pc")).put("online", online).put("watched", watched).put("items", items).put("acts", acts).put("lock", lock).put("act", act));
+            say("list", problem, new JSONObject().put("pc", paired.optString("pc")).put("online", online).put("watched", watched).put("items", items).put("acts", acts).put("lock", lock).put("act", act).put("talk", talk));
         } catch (JSONException ignored) { }
     }
 
@@ -277,7 +280,7 @@ final class RemoteSession {
                     if (run != mine) return;
                     online = false;
                     problem = a.why.equals("away") ? "" : a.why;
-                    if (a.why.equals("away")) { items = new JSONArray(); watched = false; }
+                    if (a.why.equals("away")) { items = new JSONArray(); talk = null; watched = false; }
                     showList();
                 }
                 if (a.why.equals("away")) after = 0;
@@ -322,6 +325,7 @@ final class RemoteSession {
             watched = s.optBoolean("watched");
             acts = s.optBoolean("acts");
             lock = s.optBoolean("lock");
+            talk = talkCard.isEmpty() ? null : s.optJSONObject("talk");
             items = new JSONArray();
             raws.clear();
             JSONArray list = s.optJSONArray("items");
@@ -342,14 +346,24 @@ final class RemoteSession {
         }
     }
 
+    /** 页面打开了一个对话，或换了看谁；card 为空就是不看了。电脑只传正在看的这一个 */
+    synchronized void talk(String card, String who) {
+        if (card.equals(talkCard) && who.equals(talkWho)) return;
+        if (!card.equals(talkCard)) talk = null;
+        talkCard = card;
+        talkWho = who;
+        notifyAll();
+        showList();
+    }
+
     private void watch(int mine) {
-        String told = null;
+        String told = null, card = "", who = "";
         while (run == mine) {
             String now;
-            synchronized (this) { now = mark; }
+            synchronized (this) { now = mark; card = talkCard; who = talkWho; }
             if (!now.isEmpty()) {
                 String why = "other";
-                try { why = tell(new JSONObject().put("t", "watch").put("mark", now)); } catch (JSONException ignored) { }
+                try { why = tell(new JSONObject().put("t", "watch").put("mark", now).put("card", card).put("who", who)); } catch (JSONException ignored) { }
                 if (!why.isEmpty()) { pause(mine, 3000); continue; }
                 told = now;
             }
@@ -357,6 +371,7 @@ final class RemoteSession {
             synchronized (this) {
                 while (run == mine && System.currentTimeMillis() < end) {
                     if (!mark.isEmpty() && !mark.equals(told) && (told == null || !watched)) break;
+                    if (!mark.isEmpty() && (!card.equals(talkCard) || !who.equals(talkWho))) break;
                     try { wait(Math.max(1, end - System.currentTimeMillis())); } catch (InterruptedException e) { return; }
                 }
             }
@@ -368,11 +383,11 @@ final class RemoteSession {
     /** 拒绝和停止随时都能点，别的都要先验证：它们会让 AI 动起来 */
     private static boolean needsLock(String what) { return !what.equals("deny") && !what.equals("stop"); }
 
-    /** 页面上点了什么：{ do, item, card, options, text }。同一时间只做一件 */
+    /** 页面上点了什么：{ do, item, card, who, options, text }。同一时间只做一件 */
     synchronized void act(JSONObject ask) {
         if (paired == null || act != null && !act.optString("state").equals("done")) return;
         try {
-            act = new JSONObject().put("id", RemoteCrypto.b64(RemoteCrypto.random(12))).put("do", ask.getString("do")).put("item", ask.optString("item")).put("card", ask.optString("card"))
+            act = new JSONObject().put("id", RemoteCrypto.b64(RemoteCrypto.random(12))).put("do", ask.getString("do")).put("item", ask.optString("item")).put("card", ask.optString("card")).put("who", ask.optString("who"))
                     .put("options", ask.optJSONArray("options") == null ? new JSONArray() : ask.optJSONArray("options")).put("text", ask.optString("text"));
         } catch (JSONException e) { act = null; return; }
         go();
@@ -423,10 +438,11 @@ final class RemoteSession {
             if (paired == null) return "none";
             id = paired.optString("pair");
             String raw = raws.get(a.optString("item"));
-            if (raw == null && !a.optString("do").equals("stop")) return "answered"; // 等验证的时候，已经在别处处理了
+            boolean loose = a.optString("do").matches("stop|say|go"); // 说的不是清单里的某件事
+            if (raw == null && !loose) return "answered"; // 等验证的时候，已经在别处处理了
             if (guarded && !lock) return "nolock";
             try {
-                body = new JSONObject().put("id", a.getString("id")).put("mark", mark).put("do", a.getString("do")).put("item", a.getString("item")).put("card", a.getString("card"))
+                body = new JSONObject().put("id", a.getString("id")).put("mark", mark).put("do", a.getString("do")).put("item", a.getString("item")).put("card", a.getString("card")).put("who", a.getString("who"))
                         .put("hash", raw == null ? "" : RemoteCrypto.b64(RemoteCrypto.hash("item", raw))).put("options", a.getJSONArray("options")).put("text", a.getString("text")).toString();
             } catch (JSONException | GeneralSecurityException e) { return "store"; }
         }

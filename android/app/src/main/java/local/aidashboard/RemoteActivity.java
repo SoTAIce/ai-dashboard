@@ -29,7 +29,7 @@ import java.io.File;
  * 只能由本 App 打开（exported=false）：看板网页请 MainActivity 打开，或者扫配对二维码。
  */
 public class RemoteActivity extends Activity {
-    static final String SERVER = "server", TOKEN = "token", THEME = "theme", CARD = "card", LINK = "link";
+    static final String SERVER = "server", TOKEN = "token", THEME = "theme", CARD = "card", TALK = "talk", LINK = "link";
     private static final String PAGE = "file:///android_asset/remote.html";
 
     /** 有没有配对过。只看文件在不在，两个进程都能用 */
@@ -58,6 +58,7 @@ public class RemoteActivity extends Activity {
         web = new WebView(this);
         web.setBackgroundColor(Color.parseColor("#0f1115"));
         setContentView(web);
+        makeRoomForKeyboard();
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setTextZoom(100);
@@ -105,11 +106,26 @@ public class RemoteActivity extends Activity {
         });
     }
 
+    /** 全屏时系统不会为键盘让出位置，输入框会被盖住：自己把页面缩到键盘上方 */
+    private void makeRoomForKeyboard() {
+        final android.graphics.Rect seen = new android.graphics.Rect();
+        web.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
+            View all = getWindow().getDecorView();
+            all.getWindowVisibleDisplayFrame(seen);
+            int[] at = new int[2];
+            web.getLocationOnScreen(at);
+            boolean open = all.getHeight() - seen.bottom > all.getHeight() / 5;
+            int height = open ? Math.max(1, seen.bottom - at[1]) : android.view.ViewGroup.LayoutParams.MATCH_PARENT;
+            android.view.ViewGroup.LayoutParams p = web.getLayoutParams();
+            if (p.height != height) { p.height = height; web.setLayoutParams(p); }
+        });
+    }
+
     /** 页面准备好、而且正在前台时才开始 */
     private void begin() {
         if (!ready || !shown) return;
         JSONObject o = new JSONObject();
-        try { o.put("theme", getIntent().getStringExtra(THEME)).put("card", getIntent().getStringExtra(CARD)); } catch (JSONException ignored) { }
+        try { o.put("theme", getIntent().getStringExtra(THEME)).put("card", getIntent().getStringExtra(CARD)).put("talk", getIntent().getBooleanExtra(TALK, false)); } catch (JSONException ignored) { }
         web.evaluateJavascript("onOpen(" + js(o.toString()) + ")", null);
         if (session == null) { show("{\"view\":\"none\",\"why\":\"old-android\"}"); return; }
         if (link != null) {
@@ -206,6 +222,7 @@ public class RemoteActivity extends Activity {
                     case "ready": ready = true; begin(); break;
                     case "pair": if (session != null) session.pair(); break;
                     case "cancel": if (session != null) session.cancelPair(); finish(); break;
+                    case "talk": if (session != null) session.talk(o.optString("card"), o.optString("who")); break;
                     case "act": if (session != null) session.act(o); break;
                     case "again": if (session != null) session.again(); break;
                     case "seen": if (session != null) session.seen(); break;
