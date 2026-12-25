@@ -117,14 +117,29 @@ node ~/ai-dashboard/agent.mjs doctor
 
 ### 和 Tengen 一起用
 
-[Tengen](https://github.com/SoTAIce/tengen) 可以把它里面的对话直接推送到这个看板（「额度与账号」→「手机看板」），Codex 的数据也只有它会送来。采集器还在运行时，在那里勾选「采集脚本也在这台电脑上运行」，两边就这样分工：
+[Tengen](https://github.com/SoTAIce/tengen) 可以把它里面的对话直接推送到这个看板（左下角「设置」→「手机看板」），Codex 的数据也只有它会送来。采集器还在运行时，在那里勾选「采集脚本也在这台电脑上运行」，两边就这样分工：
 
 - **Tengen 里的对话**由 Tengen 上报，一个任务一张卡片，帮手的事也在上面。hooks 会自动跳过这些对话，不会出现两张卡片、响两次。
 - **团队信息**：任务卡片上还会显示几个帮手各在做什么、完成了几个、检查有没有通过、是否已采用、一共用了多少 token。帮手的名字只在 Tengen 选「摘要」或「完整」时上传。
 - **其他对话**，以及 **Claude 和 Antigravity 的额度、用量**，仍由采集器上报。
 - **Codex 的额度和用量**由 Tengen 上报，用量只包括 Tengen 里的对话。关掉 Tengen 后，Codex 卡片会变灰，一周后不再显示。
 
-更新顺序：先更新服务器（`server/` 和 `web/`），再把电脑上的 `agent.mjs` 换成新的并重启后台采集，最后在 Tengen 里开启推送。
+**第一次接上，照这个顺序：**
+
+1. **更新服务器**，见下面「更新服务器」。
+2. **更新采集器**（装过才需要）：把电脑上的 `agent.mjs` 换成新的，再运行一次 `node agent.mjs setup` 和 `node agent.mjs autostart`。不更新的话，Tengen 里的对话会出现两张卡片。
+3. **在 Tengen 里开启**：左下角「设置」→「手机看板」，填看板地址（`https://你的域名`）和 `INGEST_TOKEN`，点「测试连接」，再点「保存并开启」。手机上用的是 `VIEW_TOKEN`，别填反。
+4. **确认**：手机打开看板，Tengen 里有对话在工作时，「会话进度」会出现卡片；三家额度读到后显示在「总览」。
+
+### 更新服务器
+
+在服务器上运行（装在 `/opt/ai-dashboard`、服务名是 `ai-dashboard` 时）：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/SoTAIce/ai-dashboard/main/server/update.sh | sudo bash
+```
+
+它会下载 GitHub 上的最新版，换掉 `server/` 和 `web/` 并重启。口令（`.env`）和已有数据（`state.json`）不动；旧版先备份到同一个文件夹，新版起不来会自动换回去。装在别处时，把 `sudo bash` 换成 `sudo DIR=你的文件夹 SERVICE=服务名 bash`。
 
 ### 额度走势
 
@@ -221,6 +236,7 @@ APK 由 GitHub Actions 编译，不需要在电脑上装 Android Studio：
 server/server.mjs     中转服务（接收、保存、实时推送，同时提供网页）
 server/quota-trend.mjs  额度走势：记录每天最高值、清理过期、按时区汇总
 server/.env.example   配置模板
+server/update.sh      在服务器上更新到最新版
 collector/agent.mjs   电脑端采集器（hooks、状态栏、本地队列、用量与额度采集、开机自启、诊断）
 web/                  手机看板（PWA）
 web/trend.js          额度走势的计算和 CSV（页面和测试共用）

@@ -514,7 +514,7 @@ function renderTrend() {
       : '<div class="tr-top">还没有记录</div>';
     return `<div class="tr-row" style="--c:var(--${s})">
       <div class="tr-info"><div class="tr-name"><i class="swatch" style="background:var(--c)"></i><span class="name">${NAMES[s]}</span>
-        ${m ? `<span class="tr-when">${m.last.isToday ? '今天' : short(m.last.date)}</span>` : ''}</div>${info}</div>
+        ${m ? `<span class="tr-when">${m.last.isToday ? '今天' : short(m.last.date)}最高</span>` : ''}</div>${info}</div>
       <div class="chart tr-plot" data-src="${s}"></div></div>`;
   }).join('') + `<div class="tr-row tr-foot"><div class="tr-key"><span><i class="k-h5"></i>5 小时</span><span><i class="k-d7"></i>7 天</span></div>
     <div class="chart tr-axis"></div></div>`;

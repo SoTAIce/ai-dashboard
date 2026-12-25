@@ -172,3 +172,4 @@
 [data-fx=cyber] .quota-modal:not(.crit) .alert-card { border-color: var(--warning); }
 [data-fx=cyber] .quota-modal.crit .alert-card { animation: alert-pop .35s cubic-bezier(.2,1.3,.4,1), cy-alert 1.4s ease-in-out infinite; }
 [data-fx=cyber] .forecast { font-family: var(--mono); letter-spacing: .02em; }
+[data-fx=cyber] .tr-name .name { letter-spacing: 0; }
